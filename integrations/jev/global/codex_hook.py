@@ -704,7 +704,10 @@ def scoped_patch_candidate(event, command):
     # Match the requested file as a path, including ./relative and absolute
     # spellings. A suffix of another filename is not a named target.
     goal_text = goal.replace("\\", "/")
-    target_names = r"(?:" + re.escape(target.as_posix()) + r"|(?:\./)?" + re.escape(relative.as_posix()) + ")"
+    absolute_names = {target.as_posix(), (Path(cwd_text) / relative).as_posix()}
+    names = [re.escape(name) for name in absolute_names]
+    names.append(r"(?:\./)?" + re.escape(relative.as_posix()))
+    target_names = "(?:" + "|".join(names) + ")"
     flags = re.IGNORECASE if os.name == "nt" else 0
     if not re.search(r"(?<![\w./-])" + target_names + r"(?![\w/-]|\.\w)", goal_text, flags):
         return None
