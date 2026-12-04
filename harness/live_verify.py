@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import tempfile
 import urllib.request
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -144,6 +146,22 @@ def _manual_hook_seen(thread: str, model: str, codex_home: Path) -> bool:
     return False
 
 
+@contextmanager
+def _manual_workspace():
+    if os.name == "nt":
+        # Python 3.13 gives mkdtemp an owner-only ACL. A normal project
+        # directory inherits the permissions used by the Codex sandbox.
+        workspace = Path.cwd() / ("jev-manual-verify-" + uuid.uuid4().hex)
+        workspace.mkdir()
+        try:
+            yield str(workspace)
+        finally:
+            shutil.rmtree(workspace)
+    else:
+        with tempfile.TemporaryDirectory(prefix="jev-manual-verify-") as cwd:
+            yield cwd
+
+
 def verify_manual(codex_home: Path, model: str, executable: str | None = None) -> dict[str, Any]:
     """Prove a selected manual model can make one bounded tool edit under the hook."""
     if (not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}", model)
@@ -153,7 +171,7 @@ def verify_manual(codex_home: Path, model: str, executable: str | None = None) -
     if not codex:
         return {"ok": False, "status": "failed", "reason": "codex executable not found"}
     try:
-        with tempfile.TemporaryDirectory(prefix="jev-manual-verify-") as cwd:
+        with _manual_workspace() as cwd:
             env = {**os.environ, "CODEX_HOME": str(codex_home.expanduser().resolve())}
             command = [codex, "exec", "-m", model.strip(), "--ephemeral", "--json",
                        "--sandbox", "workspace-write", "--skip-git-repo-check",

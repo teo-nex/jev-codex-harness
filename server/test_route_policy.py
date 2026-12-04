@@ -148,6 +148,17 @@ class SplitPolicy(unittest.TestCase):
         answer["astra_policy"]["confidence"] = 0.8
         self.assertEqual(decision_from_answers(answer)["model"], jev.SOL)
 
+    def test_low_effort_luna_with_low_sol_probability_preserves_selected_route(self):
+        answer = self.answer(jev.LUNA, "low")
+        answer["model"].update(confidence=0.83, probabilities={"luna": 0.89, "terra": 0.11, "sol": 0.0})
+        decision = decision_from_answers(answer)
+        self.assertEqual((decision["model"], decision["effort"], decision["gate"]),
+                         (jev.LUNA, "low", "apply"))
+        answer["model"]["probabilities"] = {"luna": 0.70, "terra": 0.14, "sol": 0.16}
+        self.assertEqual(decision_from_answers(answer)["gate"], "confidence_hold")
+        del answer["model"]["probabilities"]
+        self.assertEqual(decision_from_answers(answer)["gate"], "confidence_hold")
+
     def test_retired_sol6_cannot_be_selected_or_reused_as_a_route(self):
         self.assertEqual(jev.SOL, "gpt-6.2-sol")
         for effort in jev.EFFORTS:

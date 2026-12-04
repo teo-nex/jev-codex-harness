@@ -54,9 +54,10 @@ async function waitForLocked(child, stderr) {
 // is longer than the next beat's deadline, so the probe that follows runs in
 // a provably fresh window rather than betting on wall-clock margins.
 async function waitForHeartbeat(lockDirectory) {
-  let previous = statSync(lockDirectory).mtimeMs;
+  const previous = statSync(lockDirectory).mtimeMs;
   const startedAt = Date.now();
-  while (Date.now() - startedAt < 800) {
+  // The holder refreshes once per second; allow a delayed tick on a busy runner.
+  while (Date.now() - startedAt < 3_000) {
     await delay(200);
     const current = statSync(lockDirectory).mtimeMs;
     if (current > previous) return;
@@ -76,7 +77,10 @@ test(
       import { withCatalogPublicationLock } from ${JSON.stringify(helperUrl)};
       await withCatalogPublicationLock(async () => {
         process.stdout.write("locked\\n");
-        await new Promise((resolve) => setTimeout(resolve, 3500));
+        await new Promise((resolve) => {
+          process.stdin.once("end", resolve);
+          process.stdin.resume();
+        });
       }, {
         stateDir: ${JSON.stringify(stateDir)},
         waitMs: 200,
@@ -88,7 +92,7 @@ test(
     const child = spawn(
       process.execPath,
       ["--input-type=module", "--eval", script],
-      { stdio: ["ignore", "pipe", "pipe"] },
+      { stdio: ["pipe", "pipe", "pipe"] },
     );
     let childStderr = "";
     child.stderr.setEncoding("utf8");
@@ -102,8 +106,7 @@ test(
       // if proper-lockfile's heartbeat has refreshed its directory mtime.
       await delay(2_300);
       const lockDirectory = `${catalogPublicationLockTarget(stateDir)}.lock`;
-      // Inside the child's 3.5s hold, so the probe below still races a live
-      // holder rather than an already-released lock.
+      // The parent keeps the holder alive through the exclusivity probe.
       await waitForHeartbeat(lockDirectory);
       const started = Date.now();
       await assert.rejects(
@@ -125,7 +128,9 @@ test(
       );
       assert.ok(Date.now() - started < 1_500, "lock wait was not bounded");
 
-      const [code, signal] = await once(child, "exit");
+      const exited = once(child, "exit");
+      child.stdin.end();
+      const [code, signal] = await exited;
       assert.equal(signal, null);
       assert.equal(code, 0, childStderr);
       assert.equal(
