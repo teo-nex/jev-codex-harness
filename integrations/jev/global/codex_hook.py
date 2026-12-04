@@ -28,7 +28,7 @@ WORKER_RUNTIME = Path(os.environ.get("JEV_WORKER_STATE_DIR", str(STATE / "worker
 LOCAL_KEY = CODEX_HOME / "codex-router/generic-provider-credentials/jev.key"
 def configured_port():
     try:
-        value = json.loads((CODEX_HOME / "jev-harness/manifest.json").read_text())
+        value = json.loads((CODEX_HOME / "jev-harness/manifest.json").read_text(encoding="utf-8"))
         port = value.get("port")
         if isinstance(port, int) and 1024 <= port <= 65535:
             return port
@@ -329,7 +329,7 @@ def skill_index():
     cache = STATE / "skill-index.json"
     try:
         if time.time() - cache.stat().st_mtime < 300:
-            value = json.loads(cache.read_text())
+            value = json.loads(cache.read_text(encoding="utf-8"))
             if isinstance(value, list):
                 return value
     except (OSError, ValueError):
@@ -362,7 +362,7 @@ def skill_index():
     try:
         STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
         tmp = cache.with_name(cache.name + ".tmp-" + str(os.getpid()))
-        with tmp.open("x") as output:
+        with tmp.open("x", encoding="utf-8") as output:
             os.chmod(tmp, 0o600)
             json.dump(result, output, ensure_ascii=False)
         os.replace(tmp, cache)
@@ -424,7 +424,14 @@ def state_file(session_id):
 
 def _read(path):
     try:
-        value = json.loads(path.read_text())
+        data = path.read_bytes()
+        try:
+            value = json.loads(data)
+        except UnicodeDecodeError:
+            # Earlier hooks wrote JSON in the host's default encoding.
+            if sys.platform != "win32":
+                return {}
+            value = json.loads(data.decode("mbcs"))
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -440,7 +447,7 @@ def update_state(session_id, edit):
         value = _read(target)
         edit(value)
         tmp = target.with_suffix(".tmp-" + str(os.getpid()))
-        with tmp.open("x") as out:
+        with tmp.open("x", encoding="utf-8") as out:
             os.chmod(tmp, 0o600)
             json.dump(value, out, ensure_ascii=False)
         os.replace(tmp, target)
@@ -493,7 +500,7 @@ def log_metric(kind, **fields):
                 os.replace(path, path.with_suffix(".jsonl.1"))
         except FileNotFoundError:
             pass
-        with path.open("a") as out:
+        with path.open("a", encoding="utf-8") as out:
             os.chmod(out.name, 0o600)
             out.write(line)
     except OSError:
@@ -1301,7 +1308,7 @@ def main():
     except Exception:
         result = deny("Jev tool guard failed closed; retry after checking the hook.") if len(sys.argv) > 1 and sys.argv[1] == "pre_tool" else None
     if result is not None:
-        print(json.dumps(result, ensure_ascii=False))
+        print(json.dumps(result, ensure_ascii=True))
 
 
 if __name__ == "__main__":

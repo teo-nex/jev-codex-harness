@@ -55,6 +55,33 @@ class GlobalHookContractTests(unittest.TestCase):
         self.assertIsNone(result)
         ask.assert_not_called()
 
+    def test_hook_state_round_trips_unicode_in_utf8(self):
+        goal = "Прочитай отчёт.xlsx и 表.xlsx 📊"
+        self.hook.update_state(self.session, lambda saved: saved.update(active_goal=goal))
+        path = self.hook.state_file(self.session)
+        self.assertIn(goal, path.read_bytes().decode("utf-8"))
+        self.assertEqual(self.hook._read(path)["active_goal"], goal)
+
+    @unittest.skipUnless(os.name == "nt", "uses the Windows ANSI code page")
+    def test_legacy_windows_state_is_preserved_when_rewritten(self):
+        path = self.hook.state_file(self.session)
+        # Pick an exact character representable by the current Windows code page.
+        for marker in ("é", "Я", "表"):
+            try:
+                legacy = json.dumps({"goal": marker}, ensure_ascii=False).encode("mbcs")
+                if json.loads(legacy.decode("mbcs"))["goal"] != marker:
+                    continue
+                legacy.decode("utf-8")
+            except UnicodeEncodeError:
+                continue
+            except UnicodeDecodeError:
+                break
+        else:
+            self.skipTest("local code page produces UTF-8 for these examples")
+        path.write_bytes(legacy)
+        self.hook.update_state(self.session, lambda saved: saved.update(new="📝"))
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"goal": marker, "new": "📝"})
+
     def test_native_windows_workspace_reads(self):
         workspace = Path(self.tmp.name) / "workspace"
         workspace.mkdir()
