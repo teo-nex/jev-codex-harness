@@ -4,7 +4,7 @@
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shlex
 import stat
@@ -73,6 +73,43 @@ SKILL_ALIASES = {
     "browser:control-in-app-browser": ("браузер", "сайт", "страниц"),
     "canvastty-codex-orchestrator": ("canvastty", "канвас", "терминал"),
 }
+
+
+# Match a whole simple PowerShell read before the POSIX shell classifier.
+# Accept data paths only; other parameters and compound syntax need review.
+WINDOWS_READ = re.compile(
+    r"""(Get-Content|Get-ChildItem|Get-Item)(?:[ \t]+(?:-(?:LiteralPath|Path)[ \t]+)?"""
+    r"""(?:'([\w .:/\\-]+)'|"([\w .:/\\-]+)"|([\w.:/\\-]+)))?""",
+    re.IGNORECASE,
+)
+
+
+def windows_workspace_read(command, event, tool_input):
+    if (sys.platform != "win32" or tool_input.get("shell") or tool_input.get("login") is True
+            or tool_input.get("sandbox_permissions") == "require_escalated"):
+        return False
+    match = WINDOWS_READ.fullmatch(command.strip(" \t"))
+    if not match:
+        return False
+    cmdlet, *args = match.groups()
+    raw = next((arg for arg in args if arg), None)
+    if raw is None and cmdlet.lower() != "get-childitem":
+        return False
+    path = PureWindowsPath(raw or ".")
+    if (str(path).startswith("\\") or ":" in str(path)[len(path.drive):]
+            or (path.drive and not path.is_absolute())
+            or (raw and raw.startswith("-"))):
+        return False
+    try:
+        if not event.get("cwd"):
+            return False
+        root = Path(event["cwd"]).resolve(strict=True)
+        work = (root / (tool_input.get("workdir") or ".")).resolve(strict=True)
+        if not work.is_relative_to(root):
+            return False
+        return (work / (raw or ".")).resolve(strict=True).is_relative_to(root)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return False
 
 
 def readonly_shell(command):
@@ -622,7 +659,10 @@ def jev_allows(session, name, value, threshold=0.90, patch_scope=None):
                input_tokens=usage.get("input_tokens", 0), output_tokens=usage.get("output_tokens", 0))
     if allowed:
         return True, ""
-    return False, "Jev could not confirm that this side effect matches the user's request."
+    choice = answer.get("choice")
+    decision = choice if choice in ("allow", "deny", "unclear") else "unavailable"
+    return False, (f"Jev tool review: decision={decision}, confidence={confidence:.2f}, "
+                   f"required={threshold:.2f}")
 
 
 def scoped_patch_candidate(event, command):
@@ -1018,7 +1058,8 @@ def pre_tool(event):
             return deny("Recursive deletion of a system or home root is blocked.")
         if scoped_hermes_profile_create(event.get("session_id"), command):
             threshold = 0.70
-        risky = not readonly_shell(command) or bool(RISKY_SHELL.search(command))
+        risky = (bool(RISKY_SHELL.search(command)) or
+                 not (windows_workspace_read(command, event, value) or readonly_shell(command)))
     elif name == "apply_patch":
         patch_text = str(value.get("command") or "")
         if re.search(r"(?m)^(?:<{4,}|={4,}|>{4,})", patch_text):

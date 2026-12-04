@@ -55,6 +55,30 @@ class GlobalHookContractTests(unittest.TestCase):
         self.assertIsNone(result)
         ask.assert_not_called()
 
+    def test_native_windows_workspace_reads(self):
+        workspace = Path(self.tmp.name) / "workspace"
+        workspace.mkdir()
+        (workspace / "sample file.txt").write_text("fixture")
+        (workspace.parent / "other.txt").write_text("other")
+        event = {"session_id": self.session, "model": "jev/auto", "tool_name": "Bash",
+                 "cwd": str(workspace)}
+        with mock.patch.object(self.hook.sys, "platform", "win32"), mock.patch.object(
+            self.hook, "ask_jev", return_value=self.decision("allow", 0.89)
+        ) as review:
+            for command in ("Get-Content 'sample file.txt'", 'get-item -LiteralPath "sample file.txt"',
+                            "Get-ChildItem", "Get-ChildItem -Path ."):
+                with self.subTest(command=command):
+                    self.assertIsNone(self.hook.pre_tool({**event, "tool_input": {"command": command}}))
+            review.assert_not_called()
+            for command in ("Get-Content ../other.txt", "Get-Content Env:Path",
+                            "Get-Content 'sample file.txt' > output.txt",
+                            "Get-Item .; Set-Content output.txt changed"):
+                with self.subTest(command=command):
+                    result = self.hook.pre_tool({**event, "tool_input": {"command": command}})
+                    self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
+                    self.assertIn("required=0.90", result["hookSpecificOutput"]["permissionDecisionReason"])
+            self.assertEqual(review.call_count, 4)
+
     def test_jev_auto_keeps_ordinary_tool_use_review(self):
         event = {"session_id": self.session, "model": "jev/auto", "tool_name": "Bash",
                  "tool_input": {"command": "touch synthetic-output.txt"}}
