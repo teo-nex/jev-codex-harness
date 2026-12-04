@@ -165,7 +165,7 @@ class GlobalHookContractTests(unittest.TestCase):
         event = {"session_id": self.session, "model": "jev/auto", "cwd": str(cwd),
                  "tool_name": "apply_patch", "tool_input": {"command":
                      "*** Begin Patch\n*** Add File: proof.txt\n+JEV_TOOL_OK\n*** End Patch"}}
-        with mock.patch.object(self.hook, "ask_jev", return_value=self.decision("allow", 0.85)) as ask:
+        with mock.patch.object(self.hook, "ask_jev", return_value=self.decision("allow", 0.74)) as ask:
             self.assertIsNone(self.hook.pre_tool(event))
         state = ask.call_args.args[0]
         self.assertEqual(ask.call_args.kwargs["timeout"], 5)
@@ -174,12 +174,30 @@ class GlobalHookContractTests(unittest.TestCase):
         self.assertNotIn(str(cwd), json.dumps(state))
         self.assertNotIn("JEV_TOOL_OK", json.dumps(state))
 
+    def test_named_creation_requires_positive_review_and_updates_keep_their_threshold(self):
+        cwd = Path(self.tmp.name)
+        target = cwd / "result.txt"
+        self.hook.update_state(self.session, lambda saved: saved.update(active_goal=f"Edit {target}."))
+        for operation, choice, confidence in (("Add File", "unclear", 0.99),
+                                               ("Add File", "allow", 0.69),
+                                               ("Update File", "allow", 0.74)):
+            with self.subTest(operation=operation, choice=choice):
+                if operation == "Update File":
+                    target.write_text("before")
+                patch = f"*** Begin Patch\n*** {operation}: result.txt\n+after\n*** End Patch"
+                event = {"session_id": self.session, "model": "jev/auto", "cwd": str(cwd),
+                         "tool_name": "apply_patch", "tool_input": {"command": patch}}
+                with mock.patch.object(self.hook, "ask_jev", return_value=self.decision(choice, confidence)) as ask:
+                    result = self.hook.pre_tool(event)
+                self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
+                self.assertIn("patch_operations", ask.call_args.args[0])
+
     def test_patch_scope_does_not_lower_threshold_for_other_targets_or_deletion(self):
         cwd = Path(self.tmp.name) / "workspace"
         cwd.mkdir()
         self.hook.update_state(self.session, lambda saved: saved.update(
             active_goal="Create only proof.txt. Do not delete or modify any other file."))
-        for operation, target in (("Add File", "other.txt"),
+        for operation, target in (("Add File", "other.txt"), ("Add File", "roof.txt"),
                                   ("Delete File", "proof.txt"),
                                   ("Add File", "../outside.txt"),
                                   ("Add File", "nested/proof.txt")):
