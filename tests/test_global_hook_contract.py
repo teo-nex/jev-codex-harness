@@ -79,6 +79,52 @@ class GlobalHookContractTests(unittest.TestCase):
                     self.assertIn("required=0.90", result["hookSpecificOutput"]["permissionDecisionReason"])
             self.assertEqual(review.call_count, 4)
 
+    def test_windows_workbook_read_checks_target_and_keeps_review_threshold(self):
+        cwd = Path(self.tmp.name)
+        (cwd / "отчёт.xlsx").touch()
+        event = {"session_id": self.session, "model": "jev/auto", "tool_name": "Bash", "cwd": str(cwd)}
+        self.hook.update_state(self.session, lambda saved: saved.update(
+            active_goal="Покажи список, прочитай отчёт.xlsx и создай результат."))
+        query = "from openpyxl import load_workbook; print(load_workbook('отчёт.xlsx', read_only=True).active['B2'].value)"
+        assignments = "import openpyxl as xl; wb=xl.load_workbook('отчёт.xlsx', read_only=True); ws=wb.active; print(ws['B2'].value)"
+        with mock.patch.object(self.hook.sys, "platform", "win32"):
+            for code, choice, confidence, passed in (
+                    (query, "allow", 0.97, True), (assignments, "allow", 0.97, True),
+                    (query, "allow", 0.89, False), (query, "deny", 1.0, False),
+                    (query, "unclear", 0.99, False)):
+                with self.subTest(code=code, choice=choice, confidence=confidence), mock.patch.object(
+                        self.hook, "ask_jev", return_value=self.decision(choice, confidence)) as review:
+                    result = self.hook.pre_tool({**event, "tool_input": {"command": f'py -3 -c "{code}"'}})
+                    self.assertEqual(result is None, passed)
+                    state = review.call_args.args[0]
+                    self.assertEqual(state["workspace_file_read"], "отчёт.xlsx")
+                    self.assertEqual(state["user_goal"], "Покажи список, прочитай отчёт.xlsx и создай результат.")
+
+            for command in (f'py -3 -c "{query}" > other.txt', 'py -3 -c "' + query + "; wb.save('other.xlsx')" + '"',
+                            f'py -3 -c "{query.replace("отчёт.xlsx", "../other.xlsx")}"',
+                            f'py -3 -c "{query.replace("read_only=True", "read_only=False")}"'):
+                with self.subTest(command=command), mock.patch.object(
+                        self.hook, "ask_jev", return_value=self.decision("allow", 0.85)) as review:
+                    result = self.hook.pre_tool({**event, "tool_input": {"command": command}})
+                    self.assertIsNotNone(result)
+                    self.assertNotIn("workspace_file_read", review.call_args.args[0])
+
+    def test_workbook_scope_requires_a_local_file_and_default_shell(self):
+        workspace = Path(self.tmp.name) / "workspace"
+        workspace.mkdir()
+        (workspace / "book.xlsx").touch()
+        (workspace.parent / "other.xlsx").touch()
+        event = {"cwd": str(workspace)}
+        command = """python -c "from openpyxl import load_workbook as load; print(load('book.xlsx', read_only=True).sheetnames)" """
+        with mock.patch.object(self.hook.sys, "platform", "win32"):
+            scope = self.hook.windows_workbook_scope
+            self.assertEqual(scope(command, event, {}), "book.xlsx")
+            self.assertIsNone(scope(command.replace("book.xlsx", "../other.xlsx"), event, {}))
+            self.assertIsNone(scope(command, event, {"sandbox_permissions": "require_escalated"}))
+            self.assertIsNone(scope(command, event, {"shell": "cmd.exe"}))
+            (workspace / "openpyxl.py").touch()
+            self.assertIsNone(scope(command, event, {}))
+
     def test_jev_auto_keeps_ordinary_tool_use_review(self):
         event = {"session_id": self.session, "model": "jev/auto", "tool_name": "Bash",
                  "tool_input": {"command": "touch synthetic-output.txt"}}

@@ -121,7 +121,7 @@ async def exercise_tui(executable, work, model, requests):
         env={**os.environ, "TERM": "xterm-256color"})
     os.close(slave)
     output = bytearray()
-    returned = False
+    paste_offset = None
     return_offset = None
     try:
         deadline = asyncio.get_running_loop().time() + 40
@@ -131,16 +131,16 @@ async def exercise_tui(executable, work, model, requests):
                 output.extend(chunk)
                 if b"\x1b[6n" in chunk:
                     os.write(master, b"\x1b[1;1R")
-                if b'"event": "compact_completed"' in output and not returned:
+                if (paste_offset is None and b'"event": "compact_completed"' in output
+                        and b"Context compacted" in output):
+                    paste_offset = len(output)
+                    os.write(master, b"\x1b[200~" + FOLLOWUP_PROMPT.encode() + b"\x1b[201~")
+                if (paste_offset is not None and return_offset is None
+                        and FOLLOWUP_PROMPT.encode() in output[paste_offset:]):
+                    # Submit only after the actual composer has processed the paste.
                     return_offset = len(output)
-                    # A burst containing text+Enter may be treated as a paste
-                    # by the real TUI. Submit Enter as a separate key event.
-                    os.write(master, FOLLOWUP_PROMPT.encode())
-                    await asyncio.sleep(0.2)
                     os.write(master, b"\r")
-                    returned = True
-                # A redraw can reprint the original fact before Enter is handled.
-                if returned and FOLLOWUP_RESPONSE.encode() in output[return_offset:]:
+                if return_offset is not None and FOLLOWUP_RESPONSE.encode() in output[return_offset:]:
                     return {"model": model, "ok": True, "native_tui": True}
             except BlockingIOError:
                 pass
@@ -151,7 +151,18 @@ async def exercise_tui(executable, work, model, requests):
             await asyncio.sleep(0.05)
         raise AssertionError(output.decode(errors="replace")[-12000:])
     finally:
-        # The real TUI consumes Ctrl-C; the wrapper then reaps its own backend.
+        # Keep draining redraws during shutdown: a full PTY can block the TUI.
+        async def drain():
+            while process.returncode is None:
+                try:
+                    if not os.read(master, 65536):
+                        return
+                except BlockingIOError:
+                    await asyncio.sleep(0.05)
+                except OSError:
+                    return
+
+        draining = asyncio.create_task(drain())
         try:
             if process.returncode is None:
                 with suppress(OSError):
@@ -173,6 +184,8 @@ async def exercise_tui(executable, work, model, requests):
                     await process.wait()
                     raise AssertionError("The idle-compaction wrapper did not shut down after SIGINT.")
         finally:
+            draining.cancel()
+            await asyncio.gather(draining, return_exceptions=True)
             os.close(master)
 
 
