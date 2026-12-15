@@ -31,11 +31,11 @@ class SplitPolicy(unittest.TestCase):
         self.assertNotIn('"luna":"luna"', encoded)
         self.assertIn("3D/spatial graphics", encoded)
         self.assertIn("computer use", encoded)
-        self.assertIn("Default to Terra 6.1", encoded)
+        self.assertIn("Default to Astra 6.3", encoded)
         self.assertNotIn("astra", QUESTIONS["model"]["criteria"])
         self.assertIn("terra", encoded)
         self.assertEqual(jev.LUNA, "gpt-6-luna")
-        self.assertEqual(set(jev.TIERS), {"gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"})
+        self.assertEqual(set(jev.TIERS), {"gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"})
         self.assertEqual(set(QUESTIONS), {"astra_policy", "model", "effort", "lease"})
         self.assertIn("corrections and clarification turns", encoded)
         self.assertIn("reprocessing-cost evidence", encoded)
@@ -111,9 +111,9 @@ class SplitPolicy(unittest.TestCase):
                 self.assertEqual(result["lease"], "one_call")
                 self.assertEqual(result["confidence"], 0.12)
                 self.assertEqual(result["chosen_probability"], 0.4)
-                self.assertEqual(result["gate"], "sol_hard" if specialist else "apply")
+                self.assertEqual(result["gate"], "astra_policy" if specialist else "apply")
 
-    def test_astra_is_manual_only_and_cannot_be_a_classifier_model_choice(self):
+    def test_astra_is_selected_by_policy_only(self):
         for effort in jev.EFFORTS:
             answer = self.answer(jev.SOL, effort)
             answer["model"] = {"choice": "astra", "confidence": 1.0}
@@ -168,15 +168,15 @@ class SplitPolicy(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     jev.route("gpt-6-sol", effort)
 
-    def test_hard_categories_use_sol_and_never_astra(self):
+    def test_substantive_work_uses_astra_over_any_base(self):
         result = decision_from_answers(
             self.answer(jev.LUNA, "high", astra_required=True)
         )
-        self.assertEqual(result["model"], jev.SOL)
+        self.assertEqual(result["model"], jev.ASTRA)
         self.assertEqual(result["base_model"], jev.LUNA)
         self.assertEqual(result["astra_policy"], "astra")
         self.assertEqual(result["effort"], "high")
-        self.assertEqual(result["gate"], "sol_hard")
+        self.assertEqual(result["gate"], "astra_policy")
 
     def test_invalid_choices_cannot_become_an_unrequested_pair(self):
         invalid = (

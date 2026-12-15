@@ -7,11 +7,9 @@ and a thinking depth, applies the routing policy, then relays to the Codex
 Router's local caller edge (native session sharing enabled) — with no format
 conversion: Responses in, Responses out, SSE relayed verbatim.
 
-Routing policy: Sol 6.2 handles hard tasks; Terra 6.1 is the default for most
-ordinary implementation, tests, tools and writing; Luna 6 handles only tiny
-self-contained tasks. Astra is manual-only (or an explicit operator override).
-Jev chooses capability, reasoning depth and route lease independently. The
-legacy astra_policy category now raises hard work to Sol, never Astra.
+Astra 6.3 handles substantive work. Bounded work uses Sol 6.2 for demanding
+changes, Terra 6.1 for routine work and Luna for tiny tasks.
+Jev chooses capability, reasoning depth and route lease independently.
 Every pair uses standard speed. Uncertainty requiring stronger capability promotes to Sol/high.
 There are no keyword overrides or production target proportions.
 Technical Jev failures remain fail-open to sol @medium and are logged separately.

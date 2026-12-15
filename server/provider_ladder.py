@@ -25,7 +25,9 @@ STAGES = ("plus", "gemini", "opus", "glm", "deepseek", "wally", "main", "exhaust
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 NATIVE_MODELS = TIERS
 LEGACY_SOL, LEGACY_ASTRA = "gpt-6.1-sol", "gpt-6-astra"
-SUPPORTED_NATIVE_MODELS = (*NATIVE_MODELS, LEGACY_SOL, LEGACY_ASTRA)
+PREVIOUS_ASTRA = "gpt-6.2-astra"
+SUPPORTED_NATIVE_MODELS = (*NATIVE_MODELS, LEGACY_SOL, LEGACY_ASTRA, PREVIOUS_ASTRA)
+RETIRED = {LEGACY_SOL, LEGACY_ASTRA, PREVIOUS_ASTRA, "gpt-6-sol"}
 LEGACY_NATIVE_ONLY = (TERRA, ASTRA, LEGACY_ASTRA)
 
 
@@ -36,7 +38,7 @@ def _valid_model_mapping(models):
     return (keys <= set(SUPPORTED_NATIVE_MODELS)
             and LUNA in keys
             and bool(keys & {SOL, LEGACY_SOL})
-            and bool(keys & {ASTRA, LEGACY_ASTRA})
+            and bool(keys & {ASTRA, LEGACY_ASTRA, PREVIOUS_ASTRA})
             and all(isinstance(model, str) and model and model == model.strip()
                     for model in models.values()))
 
@@ -256,6 +258,8 @@ class Ladder:
             else:
                 stage = "exhausted"
                 model = account = None
+            if tier in TIERS and model and model.rsplit("/", 1)[-1] in RETIRED:
+                stage, model, account = "exhausted", None, None
             return {"stage": stage, "model": model, "account": account,
                     "gemini_index": index, "opus_index": opus_index, "effort": effort,
                     "selected_tier": tier, "model_fallback": model_fallback}, True
@@ -356,11 +360,12 @@ class Ladder:
         if self.providers is None:
             choice = {"stage": "main", "model": tier if tier in LEGACY_NATIVE_ONLY else self.config["main_model"], "account": None,
                       "effort": effort, "transport": "native"}
+            if tier in TIERS and choice["model"].rsplit("/", 1)[-1] in RETIRED:
+                return None
             return None if (choice["model"], choice["account"]) in excluded else choice
-        destination_tier = self._ordered_tier(tier, native_only=True)
         for index, provider in enumerate(self.providers):
-            if provider["transport"] == "native" and self._supports_tier(provider, destination_tier):
-                choice = self._ordered_choice(index, 0, destination_tier, effort)
+            if provider["transport"] == "native" and self._supports_tier(provider, tier):
+                choice = self._ordered_choice(index, 0, tier, effort)
                 choice["selected_tier"] = tier
                 if (choice["model"], choice["account"]) not in excluded:
                     return choice
@@ -368,17 +373,11 @@ class Ladder:
 
     @staticmethod
     def _supports_tier(provider, tier):
-        return "models" not in provider or tier in provider["models"]
-
-    def _ordered_tier(self, tier, *, native_only=False):
-        # A legacy Sol mapping preserves its exact destination only when the
-        # eligible inventory has no route for the current tier. Astra stays exact.
-        if tier == SOL and not any(
-            self._supports_tier(provider, SOL) and (not native_only or provider["transport"] == "native")
-            for provider in self.providers
-        ):
-            return LEGACY_SOL
-        return tier
+        models = provider.get("models")
+        if models is not None and tier not in models:
+            return False
+        target = provider.get("model") or (models or {}).get(tier, tier)
+        return tier not in TIERS or target.rsplit("/", 1)[-1] not in RETIRED
 
     def _ordered_choice(self, index, account_index, tier, effort):
         if index >= len(self.providers):
@@ -440,8 +439,6 @@ class Ladder:
         if tier not in SUPPORTED_NATIVE_MODELS or effort not in EFFORTS:
             raise ValueError("Invalid Jev model or reasoning effort")
         scope = self._ordered_scope(scope, tier)
-        selected_tier = tier
-        tier = self._ordered_tier(tier)
         primary = next((i for i, provider in enumerate(self.providers)
                         if self._supports_tier(provider, tier)), None)
         if primary is None:
@@ -511,7 +508,7 @@ class Ladder:
                 thread["generation"] = thread.get("generation", 0) + 1
             thread.update(provider_index=index, account_index=account, seen_at=int(now))
             chosen = self._ordered_choice(index, account, tier, effort)
-            chosen["selected_tier"] = selected_tier
+            chosen["selected_tier"] = tier
             chosen["primary_index"] = primary
             chosen["generation"] = thread.get("generation", 0)
             return chosen, True
@@ -542,7 +539,7 @@ class Ladder:
             account += 1
             if account >= max(1, len(accounts)):
                 if index == route["primary_index"]:
-                    tier = self._ordered_tier(route["selected_tier"])
+                    tier = route["selected_tier"]
                     until = min(self._slot_until(entries, self._ordered_choice(index, slot,
                                        tier, route["effort"]))
                                 for slot in range(max(1, len(accounts))))

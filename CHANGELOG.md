@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- Use GPT-6.2 Sol for hard work in `jev/auto` and GPT-6.2 Astra for explicit
-  final-review overrides. The native model picker follows the Codex account
-  catalog. Legacy Sol mappings remain usable where no Sol 6.2 route is configured.
+- Prefer GPT-6.3 Astra for substantive Codex work. Keep Sol 6.2, Terra 6.1
+  and Luna for bounded tasks. Retire automatic routing to Astra 6.2 and Sol
+  6.1. Existing mapped providers need current IDs or an unpinned native route.
 - Scope legacy Plus model failures to the unavailable model, classify typed
   model errors separately from request and authentication failures, and recover
   the first eligible route after its cooldown.

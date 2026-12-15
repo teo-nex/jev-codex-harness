@@ -33,8 +33,13 @@ CLAUDE_QUESTIONS = {
     **QUESTIONS,
     "astra_policy": {
         **QUESTIONS["astra_policy"],
-        "criteria": {**QUESTIONS["astra_policy"]["criteria"],
-                     "astra": QUESTIONS["astra_policy"]["criteria"]["astra"].replace("Sol 6.2", "Claude Opus")},
+        "criteria": {
+            "astra": "Hard work needing Claude Opus: open-ended architecture, difficult debugging, "
+                     "complex integration, 3D/spatial graphics, computer use or consequential review.",
+            "normal": "Ordinary implementation, tools, tests, routine debugging, refactoring, "
+                      "writing and administration. Review, risk or architecture wording alone "
+                      "does not prove difficulty.",
+        },
     },
     "model": {
         **QUESTIONS["model"],
@@ -256,7 +261,7 @@ class ClaudeHandler(Handler):
         if not state["task"] and state["step"] == "user_turn" and not state.get("image"):
             return MODELS[TERRA], "medium"
         try:
-            decision = decision_from_answers(self.server.decide(state))
+            decision = decision_from_answers(self.server.decide(state), allow_astra=False)
         except (KeyError, ValueError, OSError, RuntimeError, subprocess.SubprocessError, http.client.HTTPException):
             self.server.note_decision(failed=True)
             return MODELS[SOL], "medium"

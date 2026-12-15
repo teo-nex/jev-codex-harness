@@ -82,11 +82,16 @@ class Usage(unittest.TestCase):
         self.assertEqual(result["all_astra_credits"], 500.0)
 
     def test_historical_fast_calls_keep_their_api_surcharge(self):
-        for model in (j.LUNA, report.SOL, j.ASTRA):
+        for model in (j.LUNA, report.SOL, "gpt-6.2-astra"):
             self.assertAlmostEqual(report.turn_cost(model, speed="priority"),
                                    2 * report.turn_cost(model, speed="default"))
             self.assertAlmostEqual(report.turn_cost(model, speed="fast"),
                                    2 * report.turn_cost(model, speed="default"))
+
+    def test_astra63_has_no_inherited_astra62_price(self):
+        self.assertEqual(report.SHORT[j.ASTRA], "astra6.3")
+        self.assertIsNone(report.turn_cost(j.ASTRA))
+        self.assertIsNotNone(report.turn_cost("gpt-6.2-astra"))
 
     def test_sol61_attempt_is_counted_without_reusing_sol6_prices(self):
         result = report.measured_usage([{"attempts": [{

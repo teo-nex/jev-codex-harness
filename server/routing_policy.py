@@ -1,24 +1,23 @@
 """Compact Jev contract: model, effort, lease and mandatory-frontier policy."""
 import math
+import os
 
-POLICY_VERSION = "split-v18-terra6.1-default-sol6.2-hard"
-LUNA, TERRA, SOL, ASTRA = "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"
+POLICY_VERSION = "split-v19-astra6.3-default-sol6.2"
+LUNA, TERRA, SOL, ASTRA = "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"
 TIERS = (LUNA, TERRA, SOL, ASTRA)
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 LEASES = ("one_call", "tool_chain", "user_turn")
 
 MODEL_IDS = {"luna": LUNA, "terra": TERRA, "sol": SOL}
-# Keep the legacy category name for decision-log/project-policy compatibility.
-# It now identifies hard work for Sol, never an automatic Astra request.
+# The independent capability gate takes priority over the base model.
 ASTRA_POLICY = {
     "astra": (
-        "Hard work needing Sol 6.2: open-ended architecture, difficult debugging, "
-        "complex integration, 3D/spatial graphics, computer use or consequential review."
+        "Default to Astra 6.3 for substantive work: feature development, nontrivial debugging, "
+        "design, integration, review, synthesis, 3D/spatial graphics and computer use."
     ),
     "normal": (
-        "Ordinary implementation, tools, tests, routine debugging, refactoring, "
-        "writing and administration. Review, risk or architecture wording alone "
-        "does not prove difficulty."
+        "Bounded work with a clear method: known-pattern edits, routine tools, "
+        "tests, extraction, simple questions or local fixes."
     ),
 }
 MODEL_PROFILES = {
@@ -27,12 +26,12 @@ MODEL_PROFILES = {
         "with explicit checks and no design choice. Short alone does not prove simplicity."
     ),
     "terra": (
-        "Default for most work: ordinary implementation across functions/files, tests, "
+        "Implementation, tests, "
         "routine debugging, refactoring, tools, extraction and writing using known patterns."
     ),
     "sol": (
-        "Hard tasks: difficult debugging, open-ended design, ambiguous goals, complex "
-        "integration or consequential review. File count alone does not require Sol."
+        "Demanding bounded tasks: intricate local fixes, detailed checks, complex "
+        "but well-specified changes."
     ),
 }
 DEPTH_PROFILES = {
@@ -73,7 +72,7 @@ QUESTIONS = {
         "instructions": (
             "Minimize total task cost including corrections and clarification turns. "
             "Choose sufficient capability for remaining work. "
-            "Default to Terra 6.1; use Sol 6.2 for hard work, Luna only for tiny tasks. "
+            "Choose a base tier for bounded work. "
             "Use cache_state model state, read_pct, age_s and context_k as reprocessing-cost "
             "evidence. Keep a sufficient last model, especially with large context; switch "
             "when capability demands it. hot means a real read; warming only recent success. "
@@ -154,8 +153,8 @@ def _validated_choice(answers, name, choices):
     return choice, probabilities, confidence
 
 
-def decision_from_answers(answers):
-    """Validate the three-tier automatic hierarchy; Astra stays manual-only."""
+def decision_from_answers(answers, *, allow_astra=True):
+    """Combine the independent capability gate and bounded-work tier."""
     astra_policy, astra_probs, astra_conf = _validated_choice(
         answers, "astra_policy", ASTRA_POLICY
     )
@@ -182,8 +181,12 @@ def decision_from_answers(answers):
         )
         if probabilities is not None
     ]
-    selected_model = SOL if astra_policy == "astra" else MODEL_IDS[model_choice]
-    gate = "sol_hard" if astra_policy == "astra" else "apply"
+    selected_model, gate = MODEL_IDS[model_choice], "apply"
+    if astra_policy == "astra":
+        if allow_astra and os.environ.get("JEV_DISABLE_AUTO_ASTRA") != "1":
+            selected_model, gate = ASTRA, "astra_policy"
+        else:
+            selected_model, gate = SOL, "sol_hard"
     # Ambiguity between Terra and the cheaper Luna does not require Sol.
     # Keep the conservative confidence gate when a stronger tier is plausible
     # or the classifier omits a validated probability distribution.

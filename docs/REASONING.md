@@ -18,33 +18,28 @@ desktop or terminal UI acceptance.
 
 ## Configuration
 
-Automatic capability routing has three tiers, in descending capability order:
+The Codex router prefers `gpt-6.3-astra` for substantive development,
+debugging, design, integration, review and synthesis. The independent
+`astra_policy` choice takes priority over the base tier. The router chooses
+again when the work changes. There is no fixed traffic percentage.
 
-- `gpt-6.2-sol` for hard tasks: difficult debugging, ambiguous goals, open-ended
-  design, complex integration and consequential reviews.
-- `gpt-6.1-terra` is the default for most ordinary work: implementation across
-  functions/files, tests, routine debugging, refactoring, tools and writing.
-- `gpt-6-luna` only for tiny tasks: a stable question or a small self-contained
-  function/edit with explicit checks and no design choice.
+For bounded tasks Jev selects a base tier.
 
-File count or review wording alone does not require Sol. Reasoning depth remains
-an independent choice. Uncertain Luna decisions promote to Sol/high. For Terra,
-a validated distribution with at most 10% Sol probability can retain Terra even
-when the uncertainty is between Terra and Luna; otherwise uncertain capability
-or hard-task classification promotes to Sol/high.
-Select `gpt-6.2-astra` manually or through an explicit operator override such as
-`require_astra_final`. The legacy decision field `astra_policy` is retained for
-log/project compatibility: its `astra` category now selects Sol (`sol_hard`),
-never Astra. Classifier failures, routing-off/shadow baselines and native-only
-project transport retain their safe Sol defaults.
-Use Codex CLI 0.166.0 or later for the two GPT-6.2 models. Native model
-availability follows the signed-in Codex account catalog.
+- `gpt-6.2-sol` handles demanding changes with clear requirements.
+- `gpt-6.1-terra` handles routine implementation, tests, tools and writing.
+- `gpt-6-luna` handles tiny self-contained questions and edits.
+
+Reasoning depth is independent. Uncertain lower-tier choices can promote to
+Sol/high. Classifier failures, routing-off and shadow modes retain Sol defaults.
+Set `JEV_DISABLE_AUTO_ASTRA=1` to cap automatic escalation at Sol.
+An explicit project requirement for final Astra review still takes priority.
+Native availability depends on the signed-in Codex account catalog.
 Terra always means `gpt-6.1-terra`; `gpt-5.6-terra` remains historical only.
 Automatic routing keeps the shared `low`/`medium`/`high`/`xhigh`/`max` ladder.
 Manual reasoning options, including `ultra` where available, come from the
 native catalog.
 API-equivalent reports use published GPT-6.2 rates. Historical baselines retain
-their old model IDs and price cards. The reports count Sol 6.1 usage as unpriced.
+their old model IDs and price cards. The reports count Astra 6.3 and Sol 6.1 usage as unpriced.
 Terra 6.1 uses its [own API card](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
 in API-equivalent reports; its ChatGPT credit usage remains unpriced.
 

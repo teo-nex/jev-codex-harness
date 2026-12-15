@@ -250,7 +250,7 @@ class PerCallEndToEnd(unittest.TestCase):
         self.assertEqual(judge.call_count, 4)
         self.assertEqual(
             [p["model"] for p in Edge.payloads],
-            [jev.LUNA, jev.SOL, jev.TERRA, jev.SOL],
+            [jev.LUNA, jev.SOL, jev.TERRA, jev.ASTRA],
         )
         self.assertEqual([r["routing_scope"] for r in self.records], ["one_call"] * 4)
         self.assertEqual(len({r["cache_scope"] for r in self.records}), 1)
@@ -385,12 +385,12 @@ class PerCallEndToEnd(unittest.TestCase):
         self.assertEqual(forwarded["input"][1:], history)
         self.assertEqual(transport, "configuration_update")
 
-    def test_astra62_uses_request_effort_and_preserves_history(self):
+    def test_astra63_uses_request_effort_and_preserves_history(self):
         history = [message("user", "perform the final review")]
         forwarded = payload_for(list(history), reasoning={"effort": "low"})
         update, transport = jev.apply_route_payload(
             forwarded, jev.ASTRA, "high", {"effort": "low"})
-        self.assertEqual(forwarded["model"], "gpt-6.2-astra")
+        self.assertEqual(forwarded["model"], "gpt-6.3-astra")
         self.assertEqual(forwarded["reasoning"], {"effort": "high"})
         self.assertEqual(forwarded["input"], history)
         self.assertIsNone(update)
@@ -411,7 +411,7 @@ class PerCallEndToEnd(unittest.TestCase):
         self.assertEqual(second_state["cache_state"]["models"]["sol"]["read_pct"], 80.0)
         self.assertEqual(self.records[1]["cache_state"]["last_model"], "sol")
 
-    def test_hard_policy_uses_sol_without_changing_replay(self):
+    def test_hard_policy_uses_astra_without_changing_replay(self):
         history = [message("user", "Build the interactive 3D scene and inspect it on the desktop.")]
         sent = payload_for(history)
         with mock.patch.object(
@@ -420,9 +420,9 @@ class PerCallEndToEnd(unittest.TestCase):
             return_value=answer(jev.SOL, "high", astra_required=True),
         ):
             self.call(sent)
-        self.assertEqual(Edge.payloads[-1]["model"], jev.SOL)
+        self.assertEqual(Edge.payloads[-1]["model"], jev.ASTRA)
         self.assertEqual(Edge.payloads[-1]["input"], history)
-        self.assertEqual(self.records[-1]["gate"], "sol_hard")
+        self.assertEqual(self.records[-1]["gate"], "astra_policy")
         self.assertEqual(self.records[-1]["base_tier"], jev.SOL)
 
     def test_ordinary_review_then_heavy_development_then_fix_routes_each_phase(self):
@@ -444,10 +444,10 @@ class PerCallEndToEnd(unittest.TestCase):
                 self.assertEqual(Edge.payloads[-1]["input"], history)
         self.assertEqual(judge.call_count, 3)
         self.assertEqual(
-            [p["model"] for p in Edge.payloads], [jev.SOL, jev.SOL, jev.SOL]
+            [p["model"] for p in Edge.payloads], [jev.SOL, jev.ASTRA, jev.SOL]
         )
         self.assertEqual(
-            [r["gate"] for r in self.records], ["apply", "sol_hard", "apply"]
+            [r["gate"] for r in self.records], ["apply", "astra_policy", "apply"]
         )
         self.assertEqual([p["reasoning"]["effort"] for p in Edge.payloads],
                          ["medium", "xhigh", "high"])

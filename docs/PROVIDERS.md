@@ -22,7 +22,7 @@ identifiers; they are labels, not predefined provider names. Each entry has:
 - `transport`: `omniroute` (default) or `native` (the bundled Codex router).
 - `model`: one exact destination ID for every Jev decision; or `models`: a
   complete mapping from `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.2-sol` and
-  `gpt-6.2-astra` to exact destination IDs. Do not supply both fields.
+  `gpt-6.3-astra` to exact destination IDs. Do not supply both fields.
 - `connection_ids`: optional ordered list of 1-32 unique OmniRoute account IDs.
   Omitting it lets the existing gateway choose the connection. Native routes
   cannot specify external account IDs.
@@ -44,12 +44,11 @@ gateway ID or Sol destination is invented. Add an exact Terra destination or
 an unpinned native entry to make Terra routable through that configuration.
 Mappings may retain a `gpt-5.6-terra` key for compatibility;
 validation ignores that retired entry.
-Mappings with `gpt-6.1-sol` and `gpt-6-astra` still load. Add explicit
-`gpt-6.2-sol` and `gpt-6.2-astra` destinations to use those models on a mapped
-provider. For unmapped tiers the ladder continues to the next eligible entry,
-such as an unpinned native route. If the eligible inventory has no Sol 6.2
-route, it uses an explicitly configured Sol 6.1 mapping. Final Astra reviews
-still require an exact native Astra 6.2 route.
+Mappings with `gpt-6.1-sol`, `gpt-6-astra` and `gpt-6.2-astra` still load.
+Automatic routing skips retired destinations. Add explicit `gpt-6.2-sol`
+and `gpt-6.3-astra` mappings or an unpinned native entry. A missing tier
+with no eligible provider exhausts the route. Required final Astra reviews
+need exact native Astra 6.3.
 The legacy Plus adapter sends the selected exact model ID, with effort in the payload.
 Legacy ladders hand Terra 6.1 directly to the native transport, as they do Astra;
 version 2 is required to configure an explicit external Terra mapping.
@@ -133,7 +132,7 @@ classifier. `no_paid_fallback` excludes external routes with `billing: "paid"`
 or unknown billing; `billing: "free"` and `"subscription"` are operator
 declarations, not billing verification. Actual native subscription limits remain.
 
-The opt-in `require_astra_final` override requires exact native `gpt-6.2-astra`
+The opt-in `require_astra_final` override requires exact native `gpt-6.3-astra`
 when Jev selects specialist/heavy work (`astra_policy: "astra"`) or the caller
 sets `metadata.jev_phase: "final_review"`.
 There is no cheaper fallback if that route is absent/unavailable. Semantic

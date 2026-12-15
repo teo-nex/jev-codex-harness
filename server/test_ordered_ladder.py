@@ -89,17 +89,15 @@ class OrderedLadderTests(unittest.TestCase):
         for model, destination in models.items():
             self.assertEqual(ladder.route("same", model, "high")["model"], destination)
 
-    def test_legacy_only_config_serves_its_explicit_sol_destination(self):
+    def test_retired_models_are_not_automatic_fallbacks(self):
         models = {jev.LUNA: "gateway/luna", "gpt-6.1-sol": "gateway/old-sol",
-                  "gpt-6-astra": "gateway/old-astra"}
-        config = {"providers": [{"id": "legacy", "models": models}]}
-        ladder = Ladder(config, self.path)
-        choice = ladder.route("same", jev.SOL, "high")
-        self.assertEqual((choice["stage"], choice["model"], choice["selected_tier"]),
-                         ("legacy", "gateway/old-sol", jev.SOL))
-        self.assertTrue(ladder.note_success("same", choice))
-        self.assertEqual(ladder.route("same", jev.ASTRA, "high")["stage"], "exhausted")
-        self.assertEqual(ladder.route("same", jev.TERRA, "high")["stage"], "exhausted")
+                  "gpt-6.2-astra": "gateway/old-astra"}
+        ladder = Ladder({"providers": [{"id": "legacy", "models": models},
+                                       {"id": "pinned", "model": "codex/gpt-6.2-astra"}]}, self.path)
+        for tier in jev.TIERS:
+            if tier != jev.LUNA:
+                self.assertEqual(ladder.route("same", tier, "high")["stage"], "exhausted")
+        self.assertIsNone(ladder.native_route(jev.ASTRA, "high"))
 
     def test_first_eligible_provider_recovers_while_secondary_is_healthy(self):
         legacy = {jev.LUNA: "gateway/luna", "gpt-6.1-sol": "gateway/old-sol",

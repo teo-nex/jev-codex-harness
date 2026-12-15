@@ -90,7 +90,7 @@ NEXT_NATIVE = {"gpt-6-luna": "gpt-6-sol", "gpt-6-sol": "gpt-6-astra",
 
 def canonical_model(model):
     leaf = str(model or "").split("/")[-1]
-    match = re.fullmatch(r"(gpt-(?:6(?:\.[12])?|5\.6)-(?:luna|terra|sol|astra))(?:-(?:low|medium|high|xhigh|max))?", leaf)
+    match = re.fullmatch(r"(gpt-(?:6(?:\.[123])?|5\.6)-(?:luna|terra|sol|astra))(?:-(?:low|medium|high|xhigh|max))?", leaf)
     return match.group(1) if match else str(model or "")
 
 

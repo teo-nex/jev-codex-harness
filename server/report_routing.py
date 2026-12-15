@@ -70,7 +70,7 @@ BACKTEST_STATE = os.path.join(STATE, "jev-backtest.json")
 LUNA, SOL, ASTRA = "gpt-6-luna", "gpt-6-sol", "gpt-6-astra"
 TERRA = "gpt-5.6-terra"
 # Includes the current tiers and older IDs still found in telemetry.
-NATIVE_TIERS = (LUNA, TERRA, CURRENT_TERRA, SOL, "gpt-6.1-sol", CURRENT_SOL, ASTRA, CURRENT_ASTRA)
+NATIVE_TIERS = (LUNA, TERRA, CURRENT_TERRA, SOL, "gpt-6.1-sol", CURRENT_SOL, ASTRA, "gpt-6.2-astra", CURRENT_ASTRA)
 HISTORICAL_NATIVE_TIERS = ("gpt-5.6-luna", "gpt-5.6-sol")
 
 # Short-context prices per 1M tokens (input, output, cached input, cache write).
@@ -80,7 +80,7 @@ PRICES = {
     # Exact Terra 6.1 API card verified 2026-10-28; not a ChatGPT credit rate.
     CURRENT_TERRA: (1.00, 5.00, 0.05, 1.25),
     CURRENT_SOL: (2.00, 10.00, 0.10, 2.50),
-    CURRENT_ASTRA: (8.00, 40.00, 0.40, 10.00),
+    "gpt-6.2-astra": (8.00, 40.00, 0.40, 10.00),
     ASTRA: (10.00, 50.00, 1.00, 12.50),
     SOL: (2.00, 10.00, 0.20, 2.50),
     "gpt-5.6-terra": (2.00, 12.00, 0.20, 2.50),
@@ -104,7 +104,8 @@ SHORT = {
     SOL: "sol",
     "gpt-6.1-sol": "sol6.1",
     CURRENT_SOL: "sol6.2",
-    CURRENT_ASTRA: "astra6.2",
+    "gpt-6.2-astra": "astra6.2",
+    CURRENT_ASTRA: "astra6.3",
     CURRENT_TERRA: "terra6.1",
     ASTRA: "astra",
     "opencode-go/deepseek-v4.1-flash": "tandem",
@@ -397,7 +398,7 @@ def turn_cost(model, mix=None, speed="default"):
         return None
     mix = mix or MIX
     p_in, p_out, p_cached, p_write = PRICES[key]
-    if key in (LUNA, SOL, ASTRA, CURRENT_SOL, CURRENT_ASTRA, CURRENT_TERRA, TERRA) and speed in ("priority", "fast"):
+    if key in (LUNA, SOL, ASTRA, CURRENT_SOL, "gpt-6.2-astra", CURRENT_TERRA, TERRA) and speed in ("priority", "fast"):
         p_in, p_out, p_cached, p_write = (p_in * API_FAST_X, p_out * API_FAST_X,
                                         p_cached * API_FAST_X, p_write * API_FAST_X)
     cached = min(mix["cached"], mix["input"])

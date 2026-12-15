@@ -36,13 +36,13 @@ class ProjectPolicyTests(unittest.TestCase):
         self.assertTrue(final_required(policy, {}, {"astra_policy": "astra"}))
         restricted = restrict(config, policy, True)
         self.assertEqual([p["id"] for p in restricted["providers"]], ["native"])
-        for pinned in ("gpt-6.1-sol", "gpt-6-astra"):
+        for pinned in ("gpt-6.1-sol", "gpt-6-astra", "gpt-6.2-astra"):
             with self.subTest(pinned=pinned), self.assertRaises(ValueError):
                 restrict({"providers": [{"id": "native", "transport": "native",
                                         "model": pinned}]}, policy, True)
         with tempfile.TemporaryDirectory() as root:
             ladder = Ladder(restricted, Path(root) / "state.json")
-            self.assertEqual(ladder.native_route(jev.ASTRA, "high")["model"], "gpt-6.2-astra")
+            self.assertEqual(ladder.native_route(jev.ASTRA, "high")["model"], "gpt-6.3-astra")
 
     def test_bad_policy_and_binding_rejected(self):
         for change in ({"project_scopes": {"bad": "/project"}},
