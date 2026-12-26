@@ -1,10 +1,10 @@
 """Validated, non-secret routing options shared by the service managers."""
 
-ROUTING_OPTIONS = ("JEV_OMNIROUTE_PORT", "JEV_OMNIROUTE_HOST", "JEV_DISABLE_AUTO_ASTRA")
+ROUTING_OPTIONS = {"JEV_OMNIROUTE_PORT", "JEV_OMNIROUTE_HOST", "JEV_DISABLE_AUTO_ASTRA"}
 
 
 def routing_options(env, mode):
-    options = {name: str(env[name]) for name in ROUTING_OPTIONS if name in env}
+    options = {name: str(env[name]) for name in sorted(ROUTING_OPTIONS) if name in env}
     if options.get("JEV_DISABLE_AUTO_ASTRA", "0") not in {"0", "1"}:
         raise ValueError("JEV_DISABLE_AUTO_ASTRA must be 0 or 1")
     if mode != "active" and any(name.startswith("JEV_OMNIROUTE_") for name in options):
