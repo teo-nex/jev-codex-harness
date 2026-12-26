@@ -188,7 +188,7 @@ def prompt_cache_usage(entries):
             if entry.get("cache_key_present") is not False
             else None
         )
-        selected = entry.get("native")
+        selected = entry.get("selected_model") or entry.get("native")
         switched = revisited = False
         if isinstance(scope, str) and scope:
             scopes.add(scope)
@@ -373,21 +373,13 @@ def routing_efficiency(entries):
 
 
 def price_key(model):
-    """The price row a served model is costed with, or None when unpriced.
-
-    The Go tandem appears under two prefixes for the same model, so a leaf
-    containing "deepseek" falls back to the tandem row rather than being
-    dropped.
-    """
+    """Only price exact models or the same leaf under a gateway prefix."""
     if model in PRICES:
         return model
     leaf = (model or "").split("/")[-1]
     for known in PRICES:
         if known.split("/")[-1] == leaf:
             return known
-    # Same model under the tandem's other prefix; GLM is left unpriced.
-    if "deepseek" in leaf:
-        return "deepseek/deepseek-v4.1-flash"
     return None
 
 
@@ -426,7 +418,7 @@ def parse_at(value):
 
 def load_entries(path, days, now=None):
     """(entries in window, stats) from the live decision log."""
-    now = now or datetime.datetime.now()
+    now = (now or datetime.datetime.now()).astimezone()
     cut = now - datetime.timedelta(days=days)
     entries, stats = [], {"lines": 0, "unparsable": 0, "undated": 0, "out_of_window": 0}
     with ExitStack() as stack:
@@ -455,7 +447,8 @@ def load_entries(path, days, now=None):
             if at is None:
                 stats["undated"] += 1
                 continue
-            if at < cut:
+            at = at.astimezone()
+            if not cut <= at <= now:
                 stats["out_of_window"] += 1
                 continue
             entry["_at"] = at
@@ -488,7 +481,7 @@ def summarize(entries, days, stats, log_path, backtest_path=None, policy=None):
     real_units = 0.0
     native_units = 0.0
     legacy_speed_assumptions = 0
-    natives = dry = 0
+    natives = priced_natives = dry = 0
 
     for entry in entries:
         model = entry.get("model") or "(none)"
@@ -503,7 +496,13 @@ def summarize(entries, days, stats, log_path, backtest_path=None, policy=None):
         row["turns"] += 1
         row["total_ms"].append(entry.get("total_ms"))
         speed = entry.get("speed")
-        if model == LUNA and not speed:
+        if not speed:
+            attempts = entry.get("attempts")
+            if isinstance(attempts, list):
+                speed = next((a["speed"] for a in reversed(attempts)
+                              if isinstance(a, dict) and a.get("speed")
+                              and a.get("model", model) == model), None)
+        if model == LUNA and not speed and not entry.get("policy_version"):
             speed = "priority"
             legacy_speed_assumptions += 1
         estimate = turn_cost(model, speed=speed)
@@ -516,6 +515,7 @@ def summarize(entries, days, stats, log_path, backtest_path=None, policy=None):
             real_units += unit
             if model in NATIVE_TIERS:
                 native_units += unit
+                priced_natives += 1
         gates[entry.get("gate") or "(none)"] = gates.get(entry.get("gate") or "(none)", 0) + 1
         tier_key = served if served is not None else "(none)"
         tiers[tier_key] = tiers.get(tier_key, 0) + 1
@@ -555,11 +555,13 @@ def summarize(entries, days, stats, log_path, backtest_path=None, policy=None):
 
     native_cost = {
         "turns": natives,
-        "routed_units": round(native_units, 1),
+        "priced_turns": priced_natives, "unpriced_turns": natives - priced_natives,
+        "baseline_models": {"astra": ASTRA, "sol": SOL},
+        "routed_units": round(native_units, 1) if priced_natives else None,
         "basis": "fixed token mix, API-equivalent rates; not measured Codex quota",
     }
     for label, model in (("astra", ASTRA), ("sol", SOL)):
-        baseline = natives * units[model]
+        baseline = priced_natives * units[model]
         native_cost[f"baseline_all_{label}_units"] = round(baseline, 1)
         native_cost[f"savings_vs_{label}_pct"] = (
             round(100 * (1 - native_units / baseline), 1) if baseline else None)
@@ -764,9 +766,9 @@ def render_text(rep):
               f"{fmt(efficiency['observed_jev_input_tokens'])} observed Jev input tokens"]
     native = rep["native_cost"]
     lines += ["", "Native Codex calls only — fixed-volume API-rate proxy, not measured quota",
-              f"  {native['turns']} calls · {fmt(native['routed_units'])} units · "
-              f"{native['savings_vs_sol_pct']}% vs all-sol · "
-              f"{native['savings_vs_astra_pct']}% vs all-astra",
+              f"  {native['priced_turns']}/{native['turns']} priced · {fmt(native['routed_units'])} units · "
+              f"{fmt(native['savings_vs_sol_pct'])}% vs {SOL} · "
+              f"{fmt(native['savings_vs_astra_pct'])}% vs {ASTRA}",
               "  External fallback calls excluded; actual tokens, cache changes, "
               "reasoning and retries must be measured before claiming quota savings."]
     lines += ["", "Cost estimate — relative units, one unit = one luna turn",
@@ -774,10 +776,10 @@ def render_text(rep):
                     [["estimate (as routed, including external fallback)", fmt(cost["real_units"]), "—"],
                      [f"baseline all astra ({cost['priced_turns']} priced turns)",
                       fmt(cost["baseline_all_astra_units"]),
-                      f"{cost['savings_vs_astra_pct']}% saved"],
+                      f"{fmt(cost['savings_vs_astra_pct'])}% saved"],
                      [f"baseline all sol ({cost['priced_turns']} priced turns)",
                       fmt(cost["baseline_all_sol_units"]),
-                      f"{cost['savings_vs_sol_pct']}% saved"]])]
+                      f"{fmt(cost['savings_vs_sol_pct'])}% saved"]])]
     unit_line = " · ".join(f"{SHORT.get(m, m)} {u:.2f}"
                            for m, u in sorted(cost["units_per_turn"].items(),
                                               key=lambda kv: kv[1]))

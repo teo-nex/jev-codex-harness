@@ -200,7 +200,13 @@ QUOTA_RX = re.compile(
 TERMINAL_EVENT_TYPES = ("response.completed", "response.incomplete", "response.failed")
 
 ERROR_RX = re.compile(
-    r"(?i)(traceback|error|failed|exit code [1-9]|assertion|exception|fatal|panic)")
+    r"(?i)(traceback|error|failed|(?:exit code|exited with code)\s*[:]?\s*-?[1-9]|assertion|exception|fatal|panic)")
+
+
+def _tool_error(text):
+    # Preserve offsets for the short diagnostic excerpt used in tool batches.
+    text = re.sub(r"(?i)\b0\s+(?:errors?|failed)\b", lambda m: " " * len(m[0]), text[-4000:])
+    return ERROR_RX.search(text)
 DIGEST_CHARS = 280
 INTENT_CHARS = 160
 
@@ -702,8 +708,9 @@ def _omniroute_key():
         if not private_regular(info, source):
             raise PermissionError("OmniRoute auth file must be private")
         value = json.load(handle)
-    key = (value.get("omniroute") or {}).get("key") if isinstance(value, dict) else None
-    if not isinstance(key, str) or not key:
+    gateway = value.get("omniroute") if isinstance(value, dict) else None
+    key = gateway.get("key") if isinstance(gateway, dict) else None
+    if not isinstance(key, str) or not key.strip():
         raise RuntimeError("OmniRoute credential unavailable")
     return key
 
@@ -915,7 +922,7 @@ def classify(payload):
             text = _output_text(last.get("output"))
             detail["step_type"] = "tool_step"
             detail["digest"] = text.strip()[-DIGEST_CHARS:] if text else ""
-            detail["errored"] = bool(ERROR_RX.search(text[-4000:]))
+            detail["errored"] = bool(_tool_error(text))
             call_id = last.get("call_id")
             if call_id:
                 for item in reversed(inp[:-1]):
@@ -941,7 +948,7 @@ def classify(payload):
                 rows, errors = [], []
                 for item in batch:
                     text = _output_text(item.get("output")).strip()
-                    error = ERROR_RX.search(text[-4000:])
+                    error = _tool_error(text)
                     excerpt = (text[-4000:][max(0, error.start() - 30):][:120]
                                if error else text[-120:])
                     row = {"tool": calls.get(item.get("call_id"), ""),
@@ -1212,6 +1219,9 @@ def _lease_contract_fingerprint(payload):
         "instructions": payload.get("instructions"),
         "tools": payload.get("tools"),
         "tool_choice": payload.get("tool_choice"),
+        "parallel_tool_calls": payload.get("parallel_tool_calls"),
+        "text": payload.get("text"),
+        "response_format": payload.get("response_format"),
         "truncation": payload.get("truncation"),
         "context_management": payload.get("context_management"),
         "checkpoints": checkpoints,
@@ -1387,10 +1397,10 @@ def presentation_signature(payload, shown):
 # Only our exact presentation forms, at the boundaries of assistant text.
 # Retain the trailing form solely for old transcripts.
 HEADER_RX = re.compile(
-    r"\A\*\*(?:⚡|🧠|🚀|🌍|🐳|✨) [A-Za-z0-9._/-]+ · thinking: "
-    r"(?:low|medium|high|xhigh|max|non spécifié)\*\*\r?\n\r?\n")
+    r"\A\*\*(?:⚡|🧠|🚀|🌍|🐳|✨) [A-Za-z0-9._/:-]+ · thinking: "
+    r"(?:none|minimal|low|medium|high|xhigh|max|non spécifié)\*\*\r?\n\r?\n")
 SIGNATURE_RX = re.compile(
-    r"\s*\n*—\s+(?:⚡|🧠|🚀|🌍|🐳|✨)\s+[A-Za-z0-9._/-]+"
+    r"\s*\n*—\s+(?:⚡|🧠|🚀|🌍|🐳|✨)\s+[A-Za-z0-9._/:-]+"
     r"(?:\s+·\s+(?:low|medium|high|xhigh|max))?\s*$")
 
 
@@ -1620,26 +1630,31 @@ class SummaryMarker:
     @staticmethod
     def _event_type(block):
         for line in block:
-            if line.startswith("event: "):
-                return line[7:].strip()
+            if line.startswith("event:"):
+                return line[6:].strip()
         return ""
 
     @staticmethod
     def _data(block):
-        for line in block:
-            if line.startswith("data: "):
-                try:
-                    return json.loads(line[6:])
-                except ValueError:
-                    return None
+        raw = "\n".join(line[5:].removeprefix(" ") for line in block if line.startswith("data:"))
+        if raw and raw != "[DONE]":
+            try:
+                return json.loads(raw)
+            except ValueError:
+                pass
         return None
 
     @staticmethod
     def _rebuild(block, data):
-        return [
-            f"data: {json.dumps(data, ensure_ascii=False)}" if line.startswith("data: ") else line
-            for line in block
-        ]
+        result = []
+        written = False
+        for line in block:
+            if not line.startswith("data:"):
+                result.append(line)
+            elif not written:
+                result.append(f"data: {json.dumps(data, ensure_ascii=False)}")
+                written = True
+        return result
 
     def _tag(self, value):
         if not isinstance(value, str) or not value or self.marker in value:
@@ -1753,6 +1768,10 @@ class SummaryMarker:
             out.append(self._emit(block))
             return out
         dtype = data.get("type")
+        # A downstream Responses client may consume only the data field.
+        if not dtype and (kind := self._event_type(block)):
+            data["type"] = dtype = kind
+            block = self._rebuild(block, data)
         response = data.get("response")
         if isinstance(response, dict) and isinstance(response.get("model"), str):
             self.response_model = response["model"]
@@ -1952,12 +1971,15 @@ class SummaryMarker:
 
     def flush(self):
         out = []
-        self._flush_held(out)
-        if self._block:
-            out.append(self._emit(self._block))
-            self._block = []
-        out.append(self._buf)
+        # A valid final event may end at EOF without a blank separator.
+        tail = self._buf + self._decoder.decode(b"", final=True)
         self._buf = ""
+        if tail:
+            self._block.append(tail.removesuffix("\r"))
+        if self._block:
+            out.extend(self._process_block(self._block))
+            self._block = []
+        self._flush_held(out)
         return "".join(out)
 
 
@@ -1966,17 +1988,12 @@ def assemble_sse(raw):
     final = None
     error = None
     items = {}
-    for line in raw.decode("utf-8", "replace").splitlines():
-        if not line.startswith("data:"):
+    for frame in re.split(r"\r?\n\r?\n", raw.decode("utf-8", "replace")):
+        block = frame.splitlines()
+        event = SummaryMarker._data(block)
+        if not isinstance(event, dict):
             continue
-        chunk = line[5:].strip()
-        if not chunk or chunk == "[DONE]":
-            continue
-        try:
-            event = json.loads(chunk)
-        except ValueError:
-            continue
-        etype = event.get("type") if isinstance(event, dict) else None
+        etype = event.get("type") or SummaryMarker._event_type(block)
         if etype == "response.output_item.done" and isinstance(event.get("item"), dict):
             items[event.get("output_index") or 0] = event["item"]
         elif etype == "error":
@@ -1985,7 +2002,7 @@ def assemble_sse(raw):
             final = event.get("response")
     if error is not None:
         return {"error": error}
-    if final is not None:
+    if isinstance(final, dict):
         if not final.get("output") and items:
             final["output"] = [items[i] for i in sorted(items)]
         return final
@@ -2034,8 +2051,12 @@ def external_sse_issue(raw):
             return "failure_event"
         if kind == "response.completed":
             response = parsed.get("response")
-            if isinstance(response, dict) and response.get("status") not in (None, "completed"):
+            if not isinstance(response, dict) or not response or response.get("error") is not None:
+                return "invalid_completion"
+            if response.get("status") not in (None, "completed"):
                 return "noncompleted_status"
+            if "output" in response and not isinstance(response["output"], list):
+                return "invalid_output"
             terminal = True
     return None if terminal else "missing_completion"
 
@@ -2361,13 +2382,14 @@ class Handler(BaseHTTPRequestHandler):
         # ONLY while native usage is exhausted (manual flag or observed quota
         # failure), replace the OpenAI ladder with locally discovered configured
         # routes. Healthy native turns never enumerate providers.
-        dry_reason = native_dry()
+        native_only = os.environ.get("JEV_LADDER_MODE") == "native"
+        dry_reason = None if native_only else native_dry()
         native_model = model
         native_effort = effort or (payload.get("reasoning") or {}).get("effort")
         fallback_plan = []
         no_fallback = False
         if dry_reason and model in TIERS:
-            fallback_plan = fallback_candidates(native_model, payload) if not policy_native_off else []
+            fallback_plan = fallback_candidates(native_model, payload) if not (policy_native_off or native_only) else []
             if fallback_plan:
                 model = fallback_plan.pop(0)
                 effort = tandem_effort(effort, native_model)
@@ -2412,15 +2434,15 @@ class Handler(BaseHTTPRequestHandler):
         else:
             status, out_kind, ctype, quota_hit, unwritten, resets_at = self._forward(
                 payload, out_path, stream_requested, debug, marker, model, signature, effort,
-                exact_route=policy_native_off or bool(dry_reason and model not in TIERS))
+                exact_route=native_only or policy_native_off or bool(dry_reason and model not in TIERS))
         retried = False
         fallback = None
-        if quota_hit and not dry_reason:
+        if quota_hit and not dry_reason and not native_only:
             # Native usage is exhausted: discover fallback routes now, then
             # retry this exact canonical call before anything reaches the client.
             mark_native_dry("quota", resets_at=resets_at)
             dry_reason = "quota"
-            fallback_plan = fallback_candidates(native_model, payload) if not policy_native_off else []
+            fallback_plan = fallback_candidates(native_model, payload) if not (policy_native_off or native_only) else []
             if fallback_plan:
                 model = fallback_plan.pop(0)
                 effort = tandem_effort(effort, native_model)
@@ -2451,8 +2473,9 @@ class Handler(BaseHTTPRequestHandler):
             status, out_kind, ctype, quota_hit, unwritten, _resets_at = self._forward(
                 payload, out_path, stream_requested, debug, marker, model, signature, effort,
                 exact_route=True)
-        exhausted = unwritten is not None and (self._budget.exhausted() or any(
-            a.get("timeout_phase") in ("total", "max_attempts") for a in self._attempts))
+        exhausted = unwritten is not None and (
+            (self._budget.exhausted() and classify_failure(status, quota_hit, unwritten)["retryable"])
+            or any(a.get("timeout_phase") in ("total", "max_attempts") for a in self._attempts))
         if exhausted:
             _exhausted_requests.remember(getattr(self, "_replay_key", None))
         if unwritten is not None and getattr(self, "_validated_stream", None):
@@ -2564,8 +2587,7 @@ class Handler(BaseHTTPRequestHandler):
                 base_model = ASTRA
             if policy:
                 ladder = Ladder(restrict_project_routes(ladder.config, policy, required), ladder.path)
-            external_key = _omniroute_key() if ladder.providers is None or any(
-                p["transport"] == "omniroute" for p in ladder.providers) else None
+            external_key = None
         except (OSError, ValueError, RuntimeError) as exc:
             return self._json(503, {"error": {"message": "provider ladder unavailable",
                                                "type": type(exc).__name__}})
@@ -2611,6 +2633,12 @@ class Handler(BaseHTTPRequestHandler):
             native = chosen.get("transport", "native" if chosen["stage"] == "main" else "omniroute") == "native"
             if native:
                 attempted_native.add((chosen["model"], chosen["account"]))
+            elif external_key is None:
+                try:
+                    external_key = _omniroute_key()
+                except (OSError, ValueError, RuntimeError):
+                    last_error = (503, "application/json", b'{"error":{"message":"OmniRoute unavailable"}}')
+                    break
             model = chosen["model"]
             profiles = ladder.config.get("reasoning_profiles")
             resolved = resolve_model_reasoning_effort(model, effort, profiles)
@@ -2660,7 +2688,7 @@ class Handler(BaseHTTPRequestHandler):
                 log_line({"at": time.strftime("%Y-%m-%dT%H:%M:%S"),
                           "policy_version": POLICY_VERSION, "ladder_stage": chosen["stage"],
                           "ladder_account": (chosen["account"] or "")[:8], "model": model,
-                          "selected_model": base_model,
+                          "selected_model": base_model, "speed": attempt.get("speed"),
                           "astra_policy": decision.get("astra_policy") if decision else None,
                           "step": step.get("step_type"),
                           "project_policy": policy.get("binding") if policy else None,
@@ -2721,7 +2749,9 @@ class Handler(BaseHTTPRequestHandler):
                   "total_ms": int((time.time() - started_at) * 1000) if started_at else None,
                   "status": status, "cache_scope": scope, "stream": stream_requested})
         remember_route_lease(scope, payload, step, decision, status)
-        exhausted = self._budget.exhausted() or any(
+        # A final, non-retryable upstream rejection remains the true error.
+        exhausted = (self._budget.exhausted() and bool(self._attempts)
+                     and self._attempts[-1].get("failure_class") != "bad_request") or any(
             a.get("timeout_phase") in ("total", "max_attempts") for a in self._attempts)
         if exhausted:
             _exhausted_requests.remember(getattr(self, "_replay_key", None))
@@ -2832,6 +2862,12 @@ class Handler(BaseHTTPRequestHandler):
                     headers["X-OmniRoute-Connection"] = external["account"]
             else:
                 headers["x-codex-router-canonical-replay"] = "1"
+            native_continuity = not external and model in TIERS
+            if native_continuity:
+                for name in ("session_id", "session-id", "thread-id", "x-codex-turn-state"):
+                    value = getattr(self, "headers", {}).get(name)
+                    if isinstance(value, str) and value:
+                        headers[name] = value
             if exact_route and not external:
                 # This request is already one hop of Jev's bounded recovery
                 # plan. Disable the parent router's own cross-model failover so
@@ -2847,6 +2883,11 @@ class Handler(BaseHTTPRequestHandler):
             attempt["headers_ms"] = int((time.monotonic() - attempt_started) * 1000)
             status = resp.status
             attempt["http_status"] = status
+            def return_turn_state():
+                if native_continuity and status == 200:
+                    value = resp.getheader("x-codex-turn-state")
+                    if isinstance(value, str) and value and "\r" not in value and "\n" not in value:
+                        self.send_header("x-codex-turn-state", value)
             ctype = (resp.getheader("Content-Type") or "").strip()
             # The local caller edge sets NO Content-Type on SSE streams. For a
             # streaming request, a 200 response IS an SSE stream: force the
@@ -2934,6 +2975,7 @@ class Handler(BaseHTTPRequestHandler):
                             self.send_response(status)
                             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                             self.send_header("Transfer-Encoding", "chunked")
+                            return_turn_state()
                             self.end_headers()
                             stream_started = True
                         self.wfile.write(
@@ -2966,7 +3008,7 @@ class Handler(BaseHTTPRequestHandler):
                         clock.progress(token=markerer.first_token_at is not None)
                         if piece:
                             pending.extend(piece)
-                        if markerer.exposed or markerer.terminal_type:
+                        if markerer.exposed or markerer.terminal_type in ("response.completed", "response.incomplete"):
                             connected = write_piece(bytes(pending))
                             pending.clear()
                             if not connected:
@@ -2986,6 +3028,18 @@ class Handler(BaseHTTPRequestHandler):
                 piece = markerer.flush().encode("utf-8")
                 if piece:
                     pending.extend(piece)
+                if (markerer.terminal_type == "response.failed" and not stream_started
+                        and not markerer.exposed and exact_route):
+                    failure = assemble_sse(bytes(pending)) or {}
+                    error = failure.get("error")
+                    code = error.get("code") if isinstance(error, dict) else None
+                    if code in (None, "server_error", "rate_limit_exceeded", "insufficient_quota",
+                                "service_unavailable", "model_unavailable", "timeout"):
+                        status = {"rate_limit_exceeded": 429, "insufficient_quota": 429,
+                                  "model_unavailable": 404}.get(code, 502)
+                        attempt["completion"] = "failed_precontent"
+                        data = json.dumps({"error": {"code": code or "upstream_failed"}}).encode()
+                        return status, "json", "application/json", status == 429, data, None
                 if markerer.terminal_type:
                     write_piece(bytes(pending))
                     pending.clear()
@@ -3030,7 +3084,7 @@ class Handler(BaseHTTPRequestHandler):
                 # The caller edge always streams; rebuild a proper single JSON
                 # object for non-stream callers (compactions, litellm's
                 # non-stream provider path) instead of forwarding raw SSE bytes.
-                assembled_sse = status == 200 and (head.startswith(b"event:") or head.startswith(b"data:"))
+                assembled_sse = status == 200 and (is_sse or head.startswith((b"event:", b"data:", b":")))
                 if assembled_sse:
                     if external and external_sse_issue(data):
                         attempt["completion"] = "invalid_external_stream"
@@ -3042,14 +3096,15 @@ class Handler(BaseHTTPRequestHandler):
                             raise
                         attempt["completion"] = "invalid_external_stream"
                         return 502, "json", "application/json", False, b'{"error":{"message":"external route returned an incomplete Responses stream"}}', None
-                    if external and (assembled is None or "error" in assembled):
+                    if external and (assembled is None or assembled.get("error") is not None):
                         attempt["completion"] = "invalid_external_stream"
                         return 502, "json", "application/json", False, b'{"error":{"message":"external route returned an incomplete Responses stream"}}', None
                     if assembled is None:
                         status = 502
-                        assembled = {"error": {"message": "upstream stream ended before a terminal event"}}
                         attempt["completion"] = "interrupted_precontent"
                         attempt["transport_error"] = "upstream_eof"
+                        data = b'{"error":{"message":"upstream stream ended before a terminal event"}}'
+                        return status, "json", "application/json", False, data, None
                     if assembled is not None:
                         attempt["response_model"] = assembled.get("model")
                         attempt["usage"] = usage_counts(assembled.get("usage"))
@@ -3068,6 +3123,10 @@ class Handler(BaseHTTPRequestHandler):
                         attempt["usage"] = usage_counts(assembled.get("usage"))
                         if assembled.get("status") in ("completed", "incomplete", "failed"):
                             attempt["terminal_type"] = "response." + assembled["status"]
+                if status == 200 and (not isinstance(assembled, dict) or not assembled):
+                    status = 502
+                    attempt["completion"] = "invalid_external_response" if external else "invalid_native_response"
+                    return status, "json", "application/json", False, b'{"error":{"message":"invalid Responses body"}}', None
                 if status == 200 and external:
                     if (not isinstance(assembled, dict) or assembled.get("status") != "completed"
                             or assembled.get("error") is not None or not isinstance(assembled.get("output"), list)):
@@ -3090,8 +3149,20 @@ class Handler(BaseHTTPRequestHandler):
                         restored = SummaryMarker._restore_tool_search_item(item, True) or restored
                     if restored:
                         data = json.dumps(assembled).encode("utf-8")
+                relay = getattr(self, "_validated_stream", None)
+                if relay:
+                    # An earlier provider already opened the downstream SSE envelope.
+                    # Never write a second status line, even for a native JSON reply.
+                    if (status != 200 or assembled.get("status") != "completed"
+                            or assembled.get("error") is not None or not isinstance(assembled.get("output"), list)):
+                        attempt["completion"] = "invalid_native_response"
+                        return 502, "json", "application/json", False, b'{"error":{"message":"invalid fallback"}}', None
+                    event = {"type": "response.completed", "response": assembled}
+                    relay.finish(("data: " + json.dumps(event) + "\n\n").encode())
+                    return 200, "sse", "text/event-stream", False, None, None
                 self.send_response(status)
                 self.send_header("Content-Type", out_ctype)
+                return_turn_state()
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -3115,7 +3186,9 @@ class Handler(BaseHTTPRequestHandler):
             return status, "json", "application/json", False, data, None
         finally:
             clock.close()
-            attempt["status"] = status
+            # HTTP status describes transport. Record rejected wire data separately.
+            attempt["status"] = (502 if status == 200 and str(attempt.get("completion")).startswith(
+                ("invalid", "sparse_index_ambiguous")) else status)
             attempt["total_ms"] = int((time.monotonic() - attempt_started) * 1000)
             if markerer is not None:
                 attempt["response_model"] = markerer.response_model

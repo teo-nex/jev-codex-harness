@@ -19,7 +19,7 @@ on macOS, Linux, and Windows. It cannot migrate an existing profile or replace
 an existing router. An agent may run inside Codex, Claude Code, Gemini CLI, or
 another coding environment. The full agent-first installer targets Codex.
 
-The current source release is [v0.1.0-alpha.1](https://github.com/teo-nex/jev-codex-harness/releases/tag/v0.1.0-alpha.1).
+The current source release is [v0.1.0-alpha.2](https://github.com/teo-nex/jev-codex-harness/releases/tag/v0.1.0-alpha.2).
 See the [changelog](CHANGELOG.md) for routing changes and verification limits.
 
 ## Try Claude Code (Alpha-Alpha)

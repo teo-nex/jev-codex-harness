@@ -32,7 +32,7 @@ class AcceptanceTests(unittest.TestCase):
             state = profile / "jev-harness"
             state.mkdir()
             (state / "ladder-config.json").write_text('{"reasoning_profiles":{}}')
-            evidence = {"found": True, "status": 200, "attempts": [{"terminal_type": "response.completed"}]}
+            evidence = {"found": True, "status": 200, "attempts": [{"http_status": 200, "terminal_type": "response.completed"}]}
             probe = {"status": "PASS", "effective_effort": "low", "provider_control": "NOT_VERIFIED"}
             with mock.patch.object(core, "protected_file", return_value=auth), \
                  mock.patch.object(smoke, "protected_file", return_value=auth), \

@@ -31,6 +31,13 @@ class OnboardTests(unittest.TestCase):
         (state / "journal.json").write_text("{}")
         return {"installed": True}
 
+    def test_multiple_custom_providers_preserve_catalog(self):
+        for catalog in (None, [{"id": "one"}, {"id": "two"}]):
+            answers = iter(["2", "p1", "", "", "1" if catalog else "one", "", "",
+                            "p2", "", "", "2" if catalog else "two", "", ""])
+            config = onboard._provider_sequence(lambda _: next(answers), catalog)
+            self.assertEqual([p["model"] for p in config["providers"]], ["one", "two"])
+
     def test_openrouter_native_key_is_hidden_and_written_privately(self):
         answers = iter(("", "openrouter", "no"))
         with mock.patch.object(onboard.core, "doctor", side_effect=self._doctor), \

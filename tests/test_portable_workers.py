@@ -64,6 +64,32 @@ class PortableWorkersTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "PreToolUse"):
                 portable.submit({**task, "request_id": "missing-hook"})
 
+    def test_patch_paths_and_incomplete_snapshots(self):
+        td = self.base / "patch"
+        td.mkdir()
+        target = self.cwd / "file.txt"
+        target.write_text("before\n")
+        task = {"cwd": str(self.cwd), "allowed_files": ["file.txt"]}
+        portable.snapshot_baseline(task, td)
+        target.write_text("after\n")
+        result = portable.make_patch(td, [str(target)])
+        self.assertTrue(result["complete"])
+        self.assertIn("+++ b/file.txt", Path(result["patch_file"]).read_text())
+        target.write_bytes(b"x" * 1_000_001)
+        result = portable.make_patch(td, [str(target)])
+        self.assertEqual(result["skipped"], ["file.txt"])
+        self.assertEqual(Path(result["patch_file"]).read_bytes(), b"")
+
+    def test_check_deadline_and_cancel_stop_before_launch(self):
+        td = self.base / "check"
+        td.mkdir()
+        task = {"cwd": str(self.cwd), "acceptance_commands": [["unused"]], "budget": {}, "_deadline": 0}
+        with mock.patch.object(portable.subprocess, "Popen") as process:
+            self.assertTrue(portable.run_checks(task, td)[0]["timed_out"])
+            (td / "cancel.request").touch()
+            self.assertEqual(portable.run_checks(task, td), [])
+            process.assert_not_called()
+
     def test_unenforced_budget_is_rejected_before_starting_a_worker(self):
         with mock.patch.object(portable.shutil, "which", return_value="/fake/codex"), \
              mock.patch.object(portable.subprocess, "Popen") as process:

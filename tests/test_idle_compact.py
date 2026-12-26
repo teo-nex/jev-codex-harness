@@ -48,6 +48,14 @@ class IdleCompactTests(unittest.IsolatedAsyncioTestCase):
     def compacts(self):
         return [m for m in self.up if m.get("method") == "thread/compact/start"]
 
+    async def test_close_during_preflight_does_not_stop_relay(self):
+        self.now = DEFAULT_IDLE_SECONDS
+        self.preflight_action = lambda: self.notify("thread/closed")
+        await self.c.tick()
+        self.assertNotIn("t", self.c.threads)
+        self.assertFalse(self.c.gated)
+        self.assertFalse(self.compacts())
+
     async def test_boundary_and_once_per_idle_period(self):
         self.assertEqual(DEFAULT_IDLE_SECONDS, 1800)
         self.now = 1799

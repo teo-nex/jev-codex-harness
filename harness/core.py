@@ -65,6 +65,19 @@ def protected_file(path: Path, label: str) -> Path:
     return path
 
 
+def gateway_file(path: Path) -> Path:
+    path = protected_file(path, "OmniRoute auth file")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise InstallError("Invalid OmniRoute auth file") from exc
+    gateway = data.get("omniroute") if isinstance(data, dict) else None
+    key = gateway.get("key") if isinstance(gateway, dict) else None
+    if not isinstance(key, str) or not key.strip():
+        raise InstallError("OmniRoute credential unavailable")
+    return path
+
+
 def ladder_file(path: Path) -> Path:
     path = protected_file(path, "ladder config")
     try:
@@ -148,6 +161,9 @@ def _service_env(mode: str, omni: Path | None, decision_key: Path, port: int,
     values = {"JEV_LISTEN_PORT": str(port), "JEV_LADDER_MODE": mode,
               "JEV_DECISION_PROVIDER": jev_provider, **settings}
     values["TYPESAFE_API_KEY_FILE" if jev_provider == "typesafe" else "JEV_DECISION_KEY_FILE"] = str(decision_key)
+    for name in ("JEV_DISABLE_AUTO_ASTRA", "JEV_OMNIROUTE_PORT", "JEV_OMNIROUTE_HOST"):
+        if name in os.environ and (mode == "active" or name == "JEV_DISABLE_AUTO_ASTRA"):
+            values[name] = os.environ[name]
     if mode == "active":
         values["JEV_OMNIROUTE_AUTH_FILE"] = str(omni)
     return values
@@ -186,12 +202,12 @@ def inputs(repo: Path, codex_home: Path, ladder: Path | None, omni: Path | None,
     if typesafe is None:
         raise InstallError("Provide protected file path: --jev-key-file")
     ladder = ladder_file(ladder) if mode == "active" else None
-    omni = protected_file(omni, "OmniRoute auth file") if mode == "active" else None
+    omni = gateway_file(omni) if mode == "active" else None
     typesafe = protected_file(typesafe, "Jev decision key file")
     if any(path is not None and path.is_relative_to(repo) for path in (ladder, omni, typesafe)):
         raise InstallError("Provider configuration and credentials must be outside the source repository")
-    if not 1024 <= port <= 65535:
-        raise InstallError("--port must be between 1024 and 65535")
+    if not 1024 <= port <= 65535 or port == 4202:
+        raise InstallError("--port must be between 1024 and 65535, excluding router port 4202")
     state = codex_home / "jev-harness"
     module = platform_module(os_name)
     plan = module.plan_service(repo, codex_home, state, _service_env(mode, omni, typesafe, port, jev_provider, settings))
@@ -249,7 +265,7 @@ def doctor(repo: Path, codex_home: Path, ladder: Path | None, omni: Path | None,
                 issues.append(str(exc))
             if path.expanduser().resolve().is_relative_to(repo.resolve()):
                 issues.append(f"{label} must be outside the source repository")
-    if not 1024 <= port <= 65535 or not _port_free(port):
+    if not 1024 <= port <= 65535 or port == 4202 or not _port_free(port):
         issues.append("Jev loopback port invalid or occupied")
     # A router edge may already be installed independently; this installer has
     # no authority to replace it, even for a fresh Codex profile.

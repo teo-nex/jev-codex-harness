@@ -9413,8 +9413,11 @@ test("a long routed conversation is replayed as a window instead of in full", as
 
 test("jev/auto receives the complete canonical replay for its executing model", async () => {
   const gatewayBodies = [];
+  const observed = [];
   const gateway = await mockServer(async (request, response) => {
     gatewayBodies.push(await bodyJson(request));
+    observed.push(request.headers);
+    response.setHeader("x-codex-turn-state", "next-state");
     json(response, 200, { output: [{ type: "message", role: "assistant", content: "ok" }] });
   });
   const testRoot = mkdtempSync(path.join(os.tmpdir(), "routing-jev-canonical-"));
@@ -9431,7 +9434,7 @@ test("jev/auto receives the complete canonical replay for its executing model", 
     providers: [{
       id: "jev",
       displayName: "Jev Router",
-      baseUrl: "http://127.0.0.1:4319/v1",
+      baseUrl: `http://127.0.0.1:${gateway.port}/v1`,
       adapter: "openai-responses",
       headers: {},
       allowPrivate: true,
@@ -9459,9 +9462,17 @@ test("jev/auto receives the complete canonical replay for its executing model", 
     }],
   })}\n`);
   const routerPort = await openPort();
+  const forwarderPort = await openPort();
+  const forwarder = run("api-forwarder.mjs", {
+    CODEX_ROUTER_API_PORT: String(forwarderPort),
+    CODEX_ROUTER_QUIET: "1",
+    MODEL_ROUTER_STATE_DIR: stateDir,
+    MODEL_ROUTER_GENERIC_PROVIDERS: providersFile,
+    MODEL_ROUTER_USER_MODELS: userModelsFile,
+  });
   const router = run("router.mjs", {
     CODEX_ROUTER_PORT: String(routerPort),
-    CODEX_ROUTER_GATEWAY_BASE_URL: `http://127.0.0.1:${gateway.port}/v1`,
+    CODEX_ROUTER_API_BASE_URL: `http://127.0.0.1:${forwarderPort}/v1`,
     CODEX_ROUTER_CONVERSATION_WINDOW: "1",
     CODEX_ROUTER_CONVERSATION_WINDOW_KB: "64",
     CODEX_ROUTER_QUIET: "1",
@@ -9487,12 +9498,17 @@ test("jev/auto receives the complete canonical replay for its executing model", 
   const promptCacheKey = "stable-jev-session-cache-key";
 
   try {
+    await waitFor(`http://127.0.0.1:${forwarderPort}/health`, forwarder, {
+      Authorization: `Bearer ${INTERNAL_KEY}`,
+    });
     await waitFor(`${routerBase(routerPort)}/models`, router);
     const response = await fetch(`${routerBase(routerPort)}/responses`, {
       method: "POST",
       headers: {
         Authorization: "Bearer CODEX_CALLER_SECRET",
         "Content-Type": "application/json",
+        session_id: "session-current",
+        "x-codex-turn-state": "last-state",
       },
       body: JSON.stringify({
         model: "jev/auto",
@@ -9503,7 +9519,10 @@ test("jev/auto receives the complete canonical replay for its executing model", 
     });
     assert.equal(response.status, 200, await response.text());
     assert.equal(gatewayBodies.length, 1);
-    assert.equal(gatewayBodies[0].model, "jev-auto");
+    assert.equal(gatewayBodies[0].model, "auto");
+    assert.equal(observed[0].session_id, "session-current");
+    assert.equal(observed[0]["x-codex-turn-state"], "last-state");
+    assert.equal(response.headers.get("x-codex-turn-state"), "next-state");
     assert.equal(gatewayBodies[0].prompt_cache_key, promptCacheKey);
     assert.deepEqual(gatewayBodies[0].input, input);
 
@@ -9514,6 +9533,7 @@ test("jev/auto receives the complete canonical replay for its executing model", 
     assert.equal(event.conversationWindowBytesSaved ?? 0, 0);
   } finally {
     await stopChild(router);
+    await stopChild(forwarder);
     await closeServer(gateway.server);
     rmSync(testRoot, { recursive: true, force: true });
   }

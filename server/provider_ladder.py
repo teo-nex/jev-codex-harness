@@ -567,11 +567,18 @@ class Ladder:
                     or (thread.get("provider_index"), thread.get("account_index")) !=
                        (route.get("provider_index"), route.get("account_index"))):
                 return False, False
+            # Routes are only issued once all applicable cooldowns expire.
+            # A currently active deadline was recorded by a different request
+            # after this route was issued. A per-thread generation cannot clear it.
+            entries = self._cooldowns(state)
+            now = time.time()
             if route["provider_index"] == route["primary_index"]:
                 thread.pop("resume_route", None)
-                state.pop("_ordered_primary_circuit", None)
-            entries = self._cooldowns(state)
+                if state.get("_ordered_primary_circuit", {}).get("until", 0) <= now:
+                    state.pop("_ordered_primary_circuit", None)
             for reason in (None, "model_unavailable"):
-                entries.pop(self._cooldown_key(route, reason), None)
+                key = self._cooldown_key(route, reason)
+                if entries.get(key, {}).get("until", 0) <= now:
+                    entries.pop(key, None)
             return True, True
         return self._with_state(operation)

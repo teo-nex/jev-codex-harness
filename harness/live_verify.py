@@ -196,7 +196,7 @@ def verify_manual(codex_home: Path, model: str, executable: str | None = None) -
         return {"ok": False, "status": "failed", "reason": "could not run manual Codex turn"}
 
 
-def verify_cost_telemetry(codex_home: Path) -> dict[str, Any]:
+def verify_cost_telemetry(codex_home: Path, *, cache_scope=None) -> dict[str, Any]:
     """Confirm a Jev-routed call has usage that the public-rate report can price."""
     from integrations.jev import report_api_cost
 
@@ -204,7 +204,7 @@ def verify_cost_telemetry(codex_home: Path) -> dict[str, Any]:
     price_snapshot = (report_api_cost.live_gonka_prices() if report_api_cost.gonka_used(log, 1) else
                       {"prices": {}, "mode": "not_needed"})
     result = report_api_cost.report(1, routing_log=log,
-                                    gonka_prices=price_snapshot["prices"])
+                                    gonka_prices=price_snapshot["prices"], cache_scope=cache_scope, completed_only=True)
     priced = result["priced_attempts"]
     totals = result["totals"]
     return {"ok": priced > 0, "status": "passed" if priced > 0 else "unknown",
@@ -212,7 +212,7 @@ def verify_cost_telemetry(codex_home: Path) -> dict[str, Any]:
             "usage_unknown": totals["usage_unknown"], "unpriced": totals["unpriced"],
             "gonka_pricing": price_snapshot["mode"],
             "reason": ("observed model usage is priceable" if priced > 0 else
-                       "no priceable Jev-routed attempt in the last hour")}
+                       "no matching completed, priceable attempt in the last hour")}
 
 
 def verify_live(codex_home: Path, executable: str | None = None) -> dict[str, Any]:

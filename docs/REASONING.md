@@ -10,7 +10,9 @@ The `jev/auto` Codex catalog entry omits the manual reasoning-effort selector:
 Jev owns that choice. A saved client setting such as `medium` does not override
 a normal automatic decision. Internal model metadata retains a compatibility
 default, not a fixed execution depth. Routing-off and shadow modes preserve
-client reasoning; classifier errors use the server's explicit fallback policy.
+client reasoning. A classifier error or missing decision key/task selects
+Sol 6.2 with medium effort and records `technical_fallback`. Project restrictions
+and any required final model still apply.
 After updating the source, regenerate the managed catalog and open a fresh
 Codex session to check the client presentation; an existing session may retain
 its catalog or saved setting. Source and offline checks alone do not establish

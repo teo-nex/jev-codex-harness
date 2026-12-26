@@ -123,6 +123,25 @@ class PortableReportPathTests(unittest.TestCase):
         self.assertEqual(priced["routed_calls"], 0)
         self.assertFalse((REPO / ".runtime").exists())
 
+    def test_rejected_attempt_keeps_usage_without_inflating_success(self):
+        now = datetime.now().astimezone()
+        attempt = {"model": "gpt-6-luna", "provider": "primary", "status": 502,
+                   "http_status": 200, "terminal_type": "response.completed",
+                   "completion": "invalid_external_stream:post_terminal_event",
+                   "usage": {"input_tokens": 150, "output_tokens": 20, "cached_input_tokens": 0}}
+        log = self.base / "routing.jsonl"
+        row = {"at": now.isoformat(), "status": 200, "ladder_stage": "stream_incomplete",
+               "attempts": [attempt], "jev_usage": {"inputTokens": 150, "outputTokens": 20}}
+        log.write_text(json.dumps(row) + "\n")
+        report = efficiency.report(routing_log=log, hook_log=self.base / "none", workers=self.workers, now=now)
+        self.assertEqual(report["completed_calls"], 0)
+        self.assertEqual(report["stages"]["primary"].get("completed", 0), 0)
+        self.assertEqual(report["jev"]["input_tokens"], 150)
+        prices = api_cost.report(routing_log=log, now=now)
+        self.assertEqual(prices["totals"]["completed"], 0)
+        self.assertEqual(prices["priced_attempts"], 1)
+        self.assertEqual(api_cost.report(routing_log=log, now=now, completed_only=True)["routed_calls"], 0)
+
     def test_api_cost_counts_native_and_ladder_calls_but_not_future_rows(self):
         log = self.base / "routing.jsonl"
         now = datetime(2026, 9, 24, 19, 51, tzinfo=ZoneInfo("Europe/Moscow"))

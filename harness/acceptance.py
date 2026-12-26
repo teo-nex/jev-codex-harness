@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 
+from integrations.jev.attempt_status import completed
 from . import core, live_verify, explain
 from .process import run_bounded
 
@@ -51,7 +52,8 @@ def run(repo, home, *, live=False, manual_model=None, gateway_model=None, auth=N
     client = live_verify.verify_live(profile) if decision.get("ok") else {"ok": False, "status": "not_run"}
     evidence = explain.latest(profile, client.get("cache_scope")) if client.get("cache_scope") else {"found": False}
     route_accepted = (evidence.get("found") is True and evidence.get("status") == 200 and
-                      any(a.get("terminal_type") == "response.completed" for a in evidence.get("attempts", [])))
+                      evidence.get("ladder_stage") not in ("failed", "stream_incomplete") and
+                      any(completed(a) for a in evidence.get("attempts", [])))
     tool = live_verify.verify_manual(profile, manual_model) if client.get("ok") else {"ok": False, "status": "not_run"}
     probes = []
     if client.get("ok"):

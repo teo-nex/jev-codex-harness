@@ -1052,6 +1052,16 @@ function normalizeBody(buffer, contentType, route) {
     if (effort) payload.reasoning_effort = effort;
     delete payload.router_reasoning_effort;
   }
+  // The Jev handler replays the original Responses turn on its selected
+  // native route. Do not recast assistant text or drop phase/tool history.
+  if (route === "/responses" && model.slug === "jev/auto" && provider.id === "jev"
+      && provider.generic === true && provider.protocol === "openai-responses") {
+    return {
+      body: Buffer.from(JSON.stringify(payload), "utf8"),
+      model, provider, payload, endpoint: endpointForModel(model),
+      responseAdapter: "responses",
+    };
+  }
   // Embeddings and Decisions have their own wire contracts. Keep every
   // provider-specific field unchanged and never send either through a chat
   // adapter or profile-specific normalisation.
@@ -1532,6 +1542,7 @@ function upstreamHeaders(requestHeaders, body, apiKey, provider, extraHeaders = 
     if (HOP_BY_HOP_HEADERS.has(lower) || lower === "authorization" || lower === "x-api-key") continue;
     if (provider.protocol === "vertex" && lower === "anthropic-version") continue;
     if (provider.authProfile === "github-copilot" && providerIdentityHeaders.has(lower)) continue;
+    if (provider.id === "jev" && ["session_id", "session-id", "thread-id"].includes(lower)) continue;
     if (lower.startsWith("x-msh-") || lower.startsWith("x-codex-")) continue;
     if (lower.startsWith("x-openai-") || lower === "chatgpt-account-id") continue;
     if (lower === "originator" || lower === "user-agent" || lower === "accept-encoding") {
@@ -1760,6 +1771,7 @@ async function handleRequest(request, response) {
       `${route}${requestUrl.search}`,
       {
         method: request.method,
+        jevHeaders: normalized.model.slug === "jev/auto" ? request.headers : undefined,
         headers: upstreamHeaders(
           request.headers,
           normalized.body,

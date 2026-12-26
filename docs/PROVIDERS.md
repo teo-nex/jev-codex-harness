@@ -53,6 +53,13 @@ The legacy Plus adapter sends the selected exact model ID, with effort in the pa
 Legacy ladders hand Terra 6.1 directly to the native transport, as they do Astra;
 version 2 is required to configure an explicit external Terra mapping.
 
+## Managed service options
+
+At install time, `JEV_DISABLE_AUTO_ASTRA` accepts `0` or `1`. An active ladder
+also accepts `JEV_OMNIROUTE_HOST` (loopback only) and `JEV_OMNIROUTE_PORT`
+(1–65535). The managed service records these settings across restarts. Explicit
+`JEV_LADDER_MODE=native` keeps provider requests on the native transport.
+
 ## Fallback and recovery
 
 Failures before output exposure try account IDs, then providers, in the supplied

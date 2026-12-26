@@ -9,6 +9,12 @@ harness. The only bundled target adapter is Codex. Do not describe the archive
 as an automatic Jev installation for every target client. Each target host's
 agent must return the evidence levels and outcome from `AGENT_INSTALL.md`.
 
+Use the harness installation workflow for a fresh profile. For an existing
+profile, plan a reviewed migration and verify ownership before changing the
+checkout. Standalone embedded router update and rollback commands are disabled.
+For the Claude wizard put `claude` first, without global Codex profile flags.
+Only the explicit harness `rollback` command invokes installation rollback.
+
 ## Build a local source artifact
 
 The packager reads a committed Git tree with `git archive`; it does not package
