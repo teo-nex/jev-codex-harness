@@ -1630,8 +1630,8 @@ class SummaryMarker:
     @staticmethod
     def _event_type(block):
         for line in block:
-            if line.startswith("event: "):
-                return line[7:].strip()
+            if line.startswith("event:"):
+                return line[6:].strip()
         return ""
 
     @staticmethod
@@ -1768,6 +1768,10 @@ class SummaryMarker:
             out.append(self._emit(block))
             return out
         dtype = data.get("type")
+        # A downstream Responses client may consume only the data field.
+        if not dtype and (kind := self._event_type(block)):
+            data["type"] = dtype = kind
+            block = self._rebuild(block, data)
         response = data.get("response")
         if isinstance(response, dict) and isinstance(response.get("model"), str):
             self.response_model = response["model"]
@@ -1967,12 +1971,15 @@ class SummaryMarker:
 
     def flush(self):
         out = []
-        self._flush_held(out)
-        if self._block:
-            out.append(self._emit(self._block))
-            self._block = []
-        out.append(self._buf)
+        # A valid final event may end at EOF without a blank separator.
+        tail = self._buf + self._decoder.decode(b"", final=True)
         self._buf = ""
+        if tail:
+            self._block.append(tail.removesuffix("\r"))
+        if self._block:
+            out.extend(self._process_block(self._block))
+            self._block = []
+        self._flush_held(out)
         return "".join(out)
 
 
@@ -1982,8 +1989,11 @@ def assemble_sse(raw):
     error = None
     items = {}
     for frame in re.split(r"\r?\n\r?\n", raw.decode("utf-8", "replace")):
-        event = SummaryMarker._data(frame.splitlines())
-        etype = event.get("type") if isinstance(event, dict) else None
+        block = frame.splitlines()
+        event = SummaryMarker._data(block)
+        if not isinstance(event, dict):
+            continue
+        etype = event.get("type") or SummaryMarker._event_type(block)
         if etype == "response.output_item.done" and isinstance(event.get("item"), dict):
             items[event.get("output_index") or 0] = event["item"]
         elif etype == "error":
@@ -3113,7 +3123,7 @@ class Handler(BaseHTTPRequestHandler):
                         attempt["usage"] = usage_counts(assembled.get("usage"))
                         if assembled.get("status") in ("completed", "incomplete", "failed"):
                             attempt["terminal_type"] = "response." + assembled["status"]
-                if status == 200 and not isinstance(assembled, dict):
+                if status == 200 and (not isinstance(assembled, dict) or not assembled):
                     status = 502
                     attempt["completion"] = "invalid_external_response" if external else "invalid_native_response"
                     return status, "json", "application/json", False, b'{"error":{"message":"invalid Responses body"}}', None

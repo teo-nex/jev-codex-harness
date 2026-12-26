@@ -135,6 +135,20 @@ class NonstreamValidationTests(unittest.TestCase):
             self.assertEqual(calls, ["vendor/first"])
             self.assertEqual(json.loads(h.wfile.getvalue()), completed)
 
+    def test_complete_event_at_eof_is_delivered_once(self):
+        for ending in ("", "\r\n"):
+            for stream in (False, True):
+                with self.subTest(ending=ending, stream=stream):
+                    body = ('event:response.completed\r\ndata:{"response":\r\ndata:' +
+                            json.dumps(GOOD) + '}' + ending).encode()
+                    h, calls = self.run_ladder([(body, "text/event-stream")], stream=stream)
+                    self.assertEqual(calls, ["vendor/first"])
+                    self.assertEqual(h.statuses, [200])
+                    if stream:
+                        self.assertEqual(h.wfile.getvalue().count(b"event: response.completed"), 1)
+                    else:
+                        self.assertEqual(json.loads(h.wfile.getvalue()), GOOD)
+
     def test_native_state_and_failure_before_output(self):
         providers = [{"id": "local", "transport": "native"}, {"id": "other", "model": "vendor/model"}]
         good = json.dumps(GOOD).encode(), "application/json"
@@ -142,7 +156,7 @@ class NonstreamValidationTests(unittest.TestCase):
         self.assertEqual(self.returned["x-codex-turn-state"], "reply")
         self.assertEqual(self.outgoing[0]["session_id"], "session")
         self.assertEqual(self.outgoing[0]["x-codex-turn-state"], "previous")
-        for before in ((b"", "application/json"),
+        for before in ((b"", "application/json"), (b"{}", "application/json"),
                        (b'data: {"type":"response.created"}\n\n', "text/event-stream")):
             h, calls = self.run_ladder([before, good], providers)
             self.assertEqual(calls, [jev.LUNA, "vendor/model"])

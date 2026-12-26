@@ -151,6 +151,16 @@ class SparseIndexTests(unittest.TestCase):
         self.assertEqual(added[-1]["item"]["call_id"], "call_1")
         self.assertEqual(events[-1]["response"]["output"][-1]["call_id"], "call_1")
 
+    def test_multiline_data_preserves_sparse_tool_call(self):
+        raw = self.fixture().replace(b', "output_index":', b',\ndata:"output_index":')
+        raw = raw.replace(b', "response":', b',\ndata:"response":')
+        normalized, changed = normalize_sparse_output_indices(raw)
+        self.assertTrue(changed)
+        events = [json.loads("\n".join(line[5:] for line in block.splitlines() if line.startswith("data:")))
+                  for block in normalized.decode().split("\n\n") if block.strip()]
+        self.assertEqual([e["output_index"] for e in events if e.get("item_id") == "fc_1"], [1, 1])
+        self.assertEqual(events[-1]["response"]["output"][-1]["call_id"], "call_1")
+
     def test_ambiguous_final_item_refuses_rewrite(self):
         with self.assertRaisesRegex(ValueError, "ambiguous"):
             normalize_sparse_output_indices(self.fixture(final_type="message"))

@@ -26,19 +26,22 @@ def normalize_sparse_output_indices(raw):
     for position in range(0, len(parts), 2):
         lines = parts[position].splitlines(keepends=True)
         data_lines = [i for i, line in enumerate(lines) if line.startswith("data:")]
-        if len(data_lines) != 1:
+        if not data_lines:
             records.append((position, lines, None, None))
             continue
-        index = data_lines[0]
         try:
-            value = json.loads(lines[index][5:].strip())
+            value = json.loads("\n".join(lines[i][5:].strip() for i in data_lines))
         except ValueError:
             records.append((position, lines, None, None))
             continue
         if not isinstance(value, dict):
             records.append((position, lines, None, None))
             continue
-        records.append((position, lines, index, value))
+        if not value.get("type"):
+            name = next((line[6:].strip() for line in lines if line.startswith("event:")), None)
+            if name:
+                value["type"] = name
+        records.append((position, lines, data_lines, value))
         if value.get("type") == "response.output_item.added":
             added.append(value)
         elif value.get("type") == "response.completed":
@@ -72,7 +75,7 @@ def normalize_sparse_output_indices(raw):
             if (streamed.get(key) is not None and item.get(key) is not None
                     and streamed[key] != item[key]):
                 raise ValueError("sparse_index_ambiguous")
-    for position, lines, data_line, value in records:
+    for position, lines, data_lines, value in records:
         if value is None:
             continue
         changed = False
@@ -93,6 +96,9 @@ def normalize_sparse_output_indices(raw):
                     item["output_index"] = mapping[old]
                     changed = True
         if changed:
+            data_line = data_lines[0]
+            for continuation in data_lines[1:]:
+                lines[continuation] = ""
             original = lines[data_line]
             newline = "\r\n" if original.endswith("\r\n") else "\n" if original.endswith("\n") else ""
             prefix = "data: " if original.startswith("data: ") else "data:"
