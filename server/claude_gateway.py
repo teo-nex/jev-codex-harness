@@ -306,9 +306,9 @@ class ClaudeHandler(Handler):
                 self.wfile.write(data)
                 return
             while line := upstream.readline(65536):
-                if line.startswith(b"data: ") and (b'"content_block_start"' in line or b'"message_delta"' in line):
+                if line.startswith(b"data:") and (b'"content_block_start"' in line or b'"message_delta"' in line):
                     try:
-                        event = json.loads(line[6:])
+                        event = json.loads(line[5:])
                         if event.get("type") == "content_block_start":
                             self.server.remember_tool(event.get("content_block"), route)
                         if event.get("type") == "message_delta" and event["delta"].get("stop_reason") == "max_tokens":

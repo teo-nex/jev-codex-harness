@@ -10,6 +10,14 @@ import os
 from pathlib import Path
 
 
+if __package__:
+    from .attempt_status import completed
+elif __name__ == "__main__":
+    from attempt_status import completed
+else:
+    from integrations.jev.attempt_status import completed
+
+
 def codex_home():
     configured = os.environ.get("CODEX_HOME")
     return Path(configured).expanduser().resolve() if configured else (Path.home() / ".codex").resolve()
@@ -101,7 +109,7 @@ def report(hours=24, *, routing_log=None, hook_log=None, workers=None, now=None)
         raise ValueError("hours must be between 0 and 2160")
     now = now or datetime.now(timezone.utc)
     cutoff_utc = now - timedelta(hours=hours)
-    cutoff_local = cutoff_utc.astimezone().replace(tzinfo=None)
+    cutoff_utc = cutoff_utc.astimezone(timezone.utc)
     stages = defaultdict(Counter)
     jev = Counter()
     hook = Counter()
@@ -119,24 +127,27 @@ def report(hours=24, *, routing_log=None, hook_log=None, workers=None, now=None)
             at = datetime.fromisoformat(str(row.get("at")))
         except ValueError:
             continue
-        if at.replace(tzinfo=None) < cutoff_local:
+        if not cutoff_utc <= at.astimezone(timezone.utc) <= now.astimezone(timezone.utc):
             continue
         if "ladder_stage" not in row:
             native_reference_calls += 1
             continue
         ladder_calls += 1
-        if row.get("status") == 200 and row.get("ladder_stage") != "failed":
+        if row.get("status") == 200 and row.get("ladder_stage") not in ("failed", "stream_incomplete"):
             completed_calls += 1
         duration = row.get("total_ms")
         if isinstance(duration, (int, float)) and duration >= 0:
             latencies.append(duration)
         usage = row.get("jev_usage")
+        tokens = {}
         if isinstance(usage, dict):
+            for key, alias in (("input_tokens", "inputTokens"), ("output_tokens", "outputTokens")):
+                amount = usage.get(key, usage.get(alias))
+                if type(amount) is int and amount >= 0:
+                    tokens[key] = amount
+        if tokens:
             jev["known_calls"] += 1
-            for key in ("input_tokens", "output_tokens"):
-                amount = usage.get(key)
-                if isinstance(amount, int) and amount >= 0:
-                    jev[key] += amount
+            jev.update(tokens)
         elif row.get("decision_source") == "lease":
             jev["reused_without_call"] += 1
         else:
@@ -144,10 +155,11 @@ def report(hours=24, *, routing_log=None, hook_log=None, workers=None, now=None)
         for attempt in row.get("attempts") or []:
             if not isinstance(attempt, dict):
                 continue
-            stage = stage_for(attempt.get("model"))
+            provider = attempt.get("provider")
+            stage = provider if isinstance(provider, str) and provider else stage_for(attempt.get("model"))
             target = stages[stage]
             target["attempts"] += 1
-            if attempt.get("http_status") == 200 and attempt.get("terminal_type") == "response.completed":
+            if completed(attempt):
                 target["completed"] += 1
             else:
                 target["refused_or_incomplete"] += 1
@@ -166,7 +178,7 @@ def report(hours=24, *, routing_log=None, hook_log=None, workers=None, now=None)
                     target[key] += amount
     for row in read_jsonl(Path(hook_log)):
         at = row.get("at")
-        if not isinstance(at, (int, float)) or datetime.fromtimestamp(at, timezone.utc) < cutoff_utc:
+        if not isinstance(at, (int, float)) or not cutoff_utc <= datetime.fromtimestamp(at, timezone.utc) <= now.astimezone(timezone.utc):
             continue
         if row.get("kind") == "tool_review":
             hook["reviews"] += 1
@@ -198,13 +210,17 @@ def report(hours=24, *, routing_log=None, hook_log=None, workers=None, now=None)
                 continue
             task = load_private_json(directory / "task.json")
             exit_data = load_private_json(directory / "exit.json")
-            if task.get("worker_model") != "jev/auto" or not exit_data:
+            portable = not exit_data and "allowed_files" in task and "budget" in task
+            if portable:
+                exit_data = load_private_json(directory / "state.json")
+            elif task.get("worker_model") != "jev/auto":
                 continue
             try:
-                ended = datetime.fromisoformat(exit_data["ended_at"])
-            except (KeyError, ValueError):
+                ended = (datetime.fromtimestamp(exit_data["ended_at"], timezone.utc) if portable
+                         else datetime.fromisoformat(exit_data["ended_at"]).astimezone(timezone.utc))
+            except (KeyError, ValueError, TypeError, OSError, OverflowError):
                 continue
-            if ended.astimezone(timezone.utc) < cutoff_utc:
+            if not cutoff_utc <= ended <= now.astimezone(timezone.utc):
                 continue
             group = "smoke" if "-smoke-" in str(task.get("request_id", "")) else "other"
             worker_counts[group + "_" + str(exit_data.get("state") or "unknown")] += 1
@@ -236,12 +252,13 @@ def report(hours=24, *, routing_log=None, hook_log=None, workers=None, now=None)
                 worker_counts["same_thread_recovery"] += 1
             journal = load_private_json(directory / "journal.json")
             try:
-                started = datetime.fromisoformat(journal["started_at"])
+                started = (datetime.fromtimestamp(exit_data["started_at"], timezone.utc) if portable
+                           else datetime.fromisoformat(journal["started_at"]).astimezone(timezone.utc))
                 seconds = (ended - started).total_seconds()
                 durations.append(seconds)
                 if acceptance.get("accepted") is True:
                     accepted_durations.append(seconds)
-            except (KeyError, ValueError):
+            except (KeyError, ValueError, TypeError, OSError, OverflowError):
                 pass
     stage_data = {name: dict(counts) for name, counts in sorted(stages.items())}
     for value in stage_data.values():

@@ -113,6 +113,7 @@ export function currentCheckoutInstaller(
   target = TARGET,
   { posixScript = "install" } = {},
 ) {
+  if (platform !== "win32" && posixScript === "install") requireStandaloneInstaller();
   return platform === "win32"
     ? {
         command: "powershell.exe",
@@ -129,11 +130,7 @@ export function currentCheckoutInstaller(
         ],
       }
     : {
-        command: (
-          EMBEDDED_MONOREPO_ROOT && posixScript === "install"
-            ? path.join(EMBEDDED_MONOREPO_ROOT, "install.sh")
-            : path.join(SOURCE_ROOT, "bin", posixScript)
-        ),
+        command: path.join(SOURCE_ROOT, "bin", posixScript),
         args: [],
       };
 }
@@ -240,7 +237,16 @@ export function installationNeedsRefresh(manifest, revision) {
   return manifest?.current?.commit !== revision;
 }
 
+// The top-level installer creates a fresh managed profile. Replaying it
+// cannot refresh or restore an existing service, even after a Git reset.
+function requireStandaloneInstaller() {
+  if (EMBEDDED_MONOREPO_ROOT) {
+    throw new Error("Embedded router updates and rollbacks require a reviewed Jev harness migration. No checkout changes made.");
+  }
+}
+
 export function updateCheckout({ force = false } = {}) {
+  requireStandaloneInstaller();
   const status = checkForUpdate();
   if (!status.updateAvailable) {
     if (!installationNeedsRefresh(readInstallManifest(), status.current)) {
@@ -282,6 +288,7 @@ export function updateCheckout({ force = false } = {}) {
 }
 
 export function rollbackCheckout({ force = false } = {}) {
+  requireStandaloneInstaller();
   requireManagedCheckout();
   // A rollback checks out a different revision, so it overwrites tracked edits
   // exactly the way an update does.

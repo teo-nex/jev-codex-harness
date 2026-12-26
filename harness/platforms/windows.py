@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .options import ROUTING_OPTIONS, routing_options
 from server.decision_contract import COMPATIBLE_ENV, decision_environment
 from xml.etree import ElementTree as ET
 
@@ -61,7 +62,8 @@ def _environment(codex_home, state_dir, env):
                     raise ValueError(f"{key} is fixed by the selected Codex profile")
                 continue
             values[key] = value
-    forbidden = set(env) - set(PATH_ENV) - set(COMPATIBLE_ENV) - {"JEV_LISTEN_PORT", "JEV_LADDER_MODE", "JEV_DECISION_PROVIDER"}
+    values.update(routing_options(env, mode))
+    forbidden = set(env) - ROUTING_OPTIONS - set(PATH_ENV) - set(COMPATIBLE_ENV) - {"JEV_LISTEN_PORT", "JEV_LADDER_MODE", "JEV_DECISION_PROVIDER"}
     if forbidden:
         raise ValueError("unsupported service environment keys: " + ", ".join(sorted(forbidden)))
     return values

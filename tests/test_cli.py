@@ -11,6 +11,14 @@ from harness import cli
 
 
 class CLITests(unittest.TestCase):
+    def test_claude_with_global_arguments_never_rolls_back(self):
+        with mock.patch.object(cli.core, "rollback") as rollback, redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main(["--codex-home", "profile", "claude"]), 2)
+            rollback.assert_not_called()
+        with mock.patch.object(cli.core, "rollback", return_value={}) as rollback, redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["--codex-home", "profile", "rollback"]), 0)
+            rollback.assert_called_once_with(Path("profile"))
+
     def test_doctor_exit_code_and_json(self):
         with tempfile.TemporaryDirectory() as directory:
             output = io.StringIO()
@@ -132,7 +140,7 @@ class CLITests(unittest.TestCase):
         output = io.StringIO()
         with mock.patch.object(cli.core, "verify", return_value=core_result), \
              mock.patch.object(cli.live_verify, "verify_decision", return_value={"ok": True}), \
-             mock.patch.object(cli.live_verify, "verify_live", return_value={"ok": True}), \
+             mock.patch.object(cli.live_verify, "verify_live", return_value={"ok": True, "cache_scope": "fixture"}), \
              mock.patch.object(cli.live_verify, "verify_cost_telemetry", return_value={"ok": True}), \
              mock.patch.object(cli.live_verify, "verify_manual", return_value={"ok": False, "reason": "fixture failed"}) as manual, \
              redirect_stdout(output):
@@ -147,7 +155,7 @@ class CLITests(unittest.TestCase):
         output = io.StringIO()
         with mock.patch.object(cli.core, "verify", return_value=core_result), \
              mock.patch.object(cli.live_verify, "verify_decision", return_value={"ok": True}), \
-             mock.patch.object(cli.live_verify, "verify_live", return_value={"ok": True}), \
+             mock.patch.object(cli.live_verify, "verify_live", return_value={"ok": True, "cache_scope": "fixture"}), \
              mock.patch.object(cli.live_verify, "verify_cost_telemetry", return_value={
                  "ok": False, "status": "unknown", "priced_attempts": 0}), redirect_stdout(output):
             code = cli.main(["verify", "--live"])

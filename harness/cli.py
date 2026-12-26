@@ -163,9 +163,10 @@ def main(argv: list[str] | None = None, repo: Path | None = None) -> int:
                 result["live"] = (live_verify.verify_live(args.codex_home)
                                   if result["jev_decision"].get("ok") is True else
                                   {"ok": False, "status": "not_run", "reason": "Jev decision check failed"})
-                result["cost_telemetry"] = (live_verify.verify_cost_telemetry(args.codex_home)
-                                            if result["live"].get("ok") is True else
-                                            {"ok": False, "status": "not_run", "reason": "live response failed"})
+                result["cost_telemetry"] = (live_verify.verify_cost_telemetry(
+                    args.codex_home, cache_scope=result["live"].get("cache_scope"))
+                    if result["live"].get("ok") is True and result["live"].get("cache_scope") else
+                    {"ok": False, "status": "not_run", "reason": "no successful live request scope"})
                 if args.manual_model:
                     result["manual_model"] = (live_verify.verify_manual(args.codex_home, args.manual_model)
                                               if code == 0 else
@@ -173,9 +174,13 @@ def main(argv: list[str] | None = None, repo: Path | None = None) -> int:
                 code = 0 if (result["live"].get("ok") is True
                              and result["cost_telemetry"].get("ok") is True
                              and (not args.manual_model or result["manual_model"].get("ok") is True)) else 2
-        else:
+        elif args.command == "rollback":
             result = core.rollback(args.codex_home)
             code = 0
+        elif args.command == "claude":
+            raise core.InstallError("Place claude first. Global Codex profile options do not apply to Claude.")
+        else:
+            raise core.InstallError("Unsupported harness command")
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return code
     except (core.InstallError, OSError, ValueError) as exc:

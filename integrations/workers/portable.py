@@ -241,7 +241,9 @@ def _run_task(task_id):
     env = {**os.environ, "JEV_WORKER_MANIFEST": str(directory / "task.json"),
            "JEV_WORKER_MANIFEST_SHA256": hashlib.sha256((directory / "task.json").read_bytes()).hexdigest(),
            "JEV_WORKER_STATE_DIR": str(state_root())}
-    _write(directory / "state.json", {"state": "running", "started_at": time.time()})
+    started_at = time.time()
+    deadline = time.monotonic() + task["budget"]["max_seconds"]
+    _write(directory / "state.json", {"state": "running", "started_at": started_at})
     process = None
     try:
         # A pipe write can block before the timeout loop if Codex never reads.
@@ -253,7 +255,6 @@ def _run_task(task_id):
             input_file.seek(0)
             process = subprocess.Popen(command, stdin=input_file, stdout=events,
                                        stderr=subprocess.DEVNULL, cwd=task["cwd"], env=env)
-        deadline = time.monotonic() + task["budget"]["max_seconds"]
         while process.poll() is None:
             if (directory / "cancel.request").exists():
                 process.terminate()
@@ -286,8 +287,12 @@ def _run_task(task_id):
             reason = "worker_guard_not_observed"
         checks = []
         if reason is None and task["acceptance_commands"]:
-            if authorize_checks(task):
-                checks = run_checks(task, directory)
+            if (directory / "cancel.request").exists() or time.monotonic() >= deadline:
+                reason = "worker_timeout"
+            elif authorize_checks(task):
+                _write(directory / "state.json", {"state": "running", "phase": "checking",
+                                                  "started_at": started_at, "checking_at": time.time()})
+                checks = run_checks({**task, "_deadline": deadline}, directory)
                 if any(check.get("exit_code") != 0 for check in checks):
                     reason = "acceptance_failed"
             else:
@@ -300,8 +305,13 @@ def _run_task(task_id):
             reason = "worker_no_changes"
         _write(directory / "result.json", {"checks": checks, "changed_files": changed,
                                            "patch": make_patch(directory, changed), "guard_observed": bool(guards)})
-        _write(directory / "state.json", {"state": "completed" if reason is None else "failed",
-                                         "reason": reason, "ended_at": time.time()})
+        state = "completed" if reason is None else "failed"
+        if (directory / "cancel.request").exists():
+            state, reason = "cancelled", "cancel_requested"
+        elif time.monotonic() >= deadline:
+            state, reason = "blocked", "worker_timeout"
+        _write(directory / "state.json", {"state": state, "started_at": started_at,
+                                          "reason": reason, "ended_at": time.time()})
     except Exception:
         _write(directory / "state.json", {"state": "failed", "reason": "worker_runner_error", "ended_at": time.time()})
     finally:
@@ -315,7 +325,10 @@ def status(task_id):
     task = _read(directory / "task.json")
     state = _read(directory / "state.json")
     since = state.get("started_at", state.get("created_at", 0))
-    if state["state"] in ACTIVE and time.time() - since > task["budget"]["max_seconds"] + 60:
+    expiry = since + task["budget"]["max_seconds"] + 60
+    if state.get("phase") == "checking":
+        expiry = max(expiry, state["checking_at"] + task["budget"]["check_timeout_seconds"] + 60)
+    if state["state"] in ACTIVE and time.time() > expiry:
         state = {"state": "lost_monitor", "reason": "worker_state_expired_without_terminal_receipt"}
     return {"task_id": task_id, "request_id": task["request_id"], "state": state["state"],
             "route": "auto", "worker_backend": "portable_codex_cli", "model": "jev/auto",

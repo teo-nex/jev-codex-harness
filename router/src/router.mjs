@@ -987,8 +987,16 @@ function normalizeNativePromptCacheCompatibility(payload) {
   return payload;
 }
 
-function routedHeaders() {
+function routedHeaders(request, route) {
+  const continuity = {};
+  if (requiresCanonicalReplay(route) && route.provider === "jev") {
+    for (const name of ["session_id", "session-id", "thread-id", "x-codex-turn-state"]) {
+      const value = request?.headers?.[name];
+      if (typeof value === "string") continuity[name] = value;
+    }
+  }
   return {
+    ...continuity,
     Authorization: `Bearer ${INTERNAL_KEY}`,
     "Content-Type": "application/json",
     "Accept-Encoding": "identity",
@@ -1000,7 +1008,9 @@ function routedHeaders() {
 // API forwarder still owns credentials and upstream transport; bypass only
 // LiteLLM, whose unknown-model fallback simulates native Responses streaming.
 function routedResponsesTarget(route) {
-  return `${usesDeepSeekResponses(route) ? API_BASE : GATEWAY_BASE}/responses`;
+  // Jev speaks Responses directly. The generic provider forwarder checks
+  // its loopback destination and keeps Codex turn state off other routes.
+  return `${usesDeepSeekResponses(route) || requiresCanonicalReplay(route) ? API_BASE : GATEWAY_BASE}/responses`;
 }
 
 // LiteLLM translates Codex Responses requests into Chat Completions only after
@@ -2933,7 +2943,7 @@ async function summarizeWith(
   // reason for as long as a turn, so it uses the same long-idle pool.
   const upstream = await fetchForRoute(route, routedResponsesTarget(route), {
     method: "POST",
-    headers: routedHeaders(),
+    headers: routedHeaders(request, route),
     body: serialized,
     signal,
   });
@@ -3798,7 +3808,7 @@ async function buildRoutedRequest({ request, payload, route, agedInput }) {
   return {
     body: Buffer.from(JSON.stringify(routed), "utf8"),
     target: routedResponsesTarget(route),
-    headers: routedHeaders(),
+    headers: routedHeaders(request, route),
     // The exact mode used while constructing this body. Failover compares it
     // with the immutable source contract as well as live state immediately
     // before send, so transient sidecar changes cannot validate stale bytes.

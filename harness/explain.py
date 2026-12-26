@@ -19,21 +19,25 @@ def _safe(row, fields):
             or type(value) in (str, int, float, bool)}
 
 
-def latest(home, scope=None):
-    path = Path(home).expanduser() / "codex-router/jev-router-live.jsonl"
-    if path.is_symlink():
-        raise ValueError("Refusing symlinked routing log")
-    if not path.exists():
-        return {"found": False, "status": "no_request_evidence"}
+TAIL_BYTES = 1024 * 1024
+
+
+def _tail_rows(path):
     with path.open("rb") as stream:
         stream.seek(0, 2)
         size = stream.tell()
-        stream.seek(max(0, size - 1024 * 1024))
-        data = stream.read()
-    rows = data.splitlines()
-    if size > 1024 * 1024:
-        rows = rows[1:]
-    for raw in reversed(rows):
+        start = max(0, size - TAIL_BYTES)
+        cut = False
+        if start:
+            stream.seek(start - 1)
+            cut = stream.read(1) != b"\n"
+        stream.seek(start)
+        rows = stream.read().splitlines()
+    return rows[1:] if cut else rows
+
+
+def _latest_in(path, scope):
+    for raw in reversed(_tail_rows(path)):
         try:
             row = json.loads(raw)
         except (ValueError, UnicodeError):
@@ -52,4 +56,20 @@ def latest(home, scope=None):
         report["observed_model"] = next((attempt.get("response_model") for attempt in reversed(report["attempts"])
                                          if attempt.get("response_model")), "unknown")
         return report
+    return None
+
+
+def latest(home, scope=None):
+    path = Path(home).expanduser() / "codex-router/jev-router-live.jsonl"
+    candidates = (path, path.with_name(path.name + ".1"))
+    for candidate in candidates:
+        if candidate.is_symlink():
+            raise ValueError("Refusing symlinked routing log")
+    if not any(candidate.exists() for candidate in candidates):
+        return {"found": False, "status": "no_request_evidence"}
+    for candidate in candidates:
+        if candidate.exists():
+            report = _latest_in(candidate, scope)
+            if report is not None:
+                return report
     return {"found": False, "status": "no_matching_request_evidence"}

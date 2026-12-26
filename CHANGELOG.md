@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## v0.1.0-alpha.2 — 2026-12-27
+
+Experimental Codex source release. See [the release checklist](docs/RELEASING.md)
+for host verification requirements.
+
+- Dispatch rollback only on an explicit `rollback` command. Put `claude` first
+  when starting the Claude wizard. Validate installation inputs and preserve
+  supported routing options across service managers.
+- Forward Codex session and turn state on the trusted native path. Handle
+  multiline SSE, nullable errors and interrupted streams consistently. Keep
+  a single HTTP response across provider fallback and preserve request errors.
+- Protect recovery cooldowns from stale successes, retain Claude tool routing
+  across calls and tolerate a closing session during idle compaction.
+- Count delivered completions separately from failed attempts. Keep unknown
+  prices unpriced and include portable worker results in efficiency reports.
+- Respect cancellation during worker checks and produce repository-relative
+  patches for review. Block standalone updates of the embedded router before
+  they can modify the harness checkout.
+
 - Prefer GPT-6.3 Astra for substantive Codex work. Keep Sol 6.2, Terra 6.1
   and Luna for bounded tasks. Retire automatic routing to Astra 6.2 and Sol
   6.1. Existing mapped providers need current IDs or an unpinned native route.

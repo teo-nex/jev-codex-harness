@@ -18,6 +18,14 @@ import re
 import tempfile
 import urllib.request
 
+if __package__:
+    from .attempt_status import completed
+elif __name__ == "__main__":
+    from attempt_status import completed
+else:
+    from integrations.jev.attempt_status import completed
+
+
 def codex_home():
     configured = os.environ.get("CODEX_HOME")
     return Path(configured).expanduser().resolve() if configured else (Path.home() / ".codex").resolve()
@@ -195,7 +203,7 @@ def rate_card(rate):
             "source": rate.source, "provisional": rate.provisional}
 
 
-def report(hours=24, *, routing_log=None, gonka_prices=None, now=None):
+def report(hours=24, *, routing_log=None, gonka_prices=None, now=None, cache_scope=None, completed_only=False):
     if not 0 < hours <= 24 * 90:
         raise ValueError("hours must be between 0 and 2160")
     now = now or datetime.now().astimezone()
@@ -228,16 +236,23 @@ def report(hours=24, *, routing_log=None, gonka_prices=None, now=None):
         if (at < cutoff or at > now or not isinstance(row.get("attempts"), list)
                 or ("ladder_stage" not in row and "gate" not in row)):
             continue
+        if cache_scope is not None and row.get("cache_scope") != cache_scope:
+            continue
+        if completed_only and (row.get("status", 200) != 200
+                               or row.get("ladder_stage") in ("failed", "stream_incomplete")):
+            continue
         calls += 1
         source_rows.update(json.dumps(row, sort_keys=True, ensure_ascii=False,
                                       separators=(",", ":")).encode("utf-8") + b"\n")
         for attempt in row.get("attempts") or []:
             if not isinstance(attempt, dict):
                 continue
+            if completed_only and not completed(attempt):
+                continue
             model = canonical_model(attempt.get("model"))
             group = groups[model]
             group["attempts"] += 1
-            if attempt.get("http_status") == 200 and attempt.get("terminal_type") == "response.completed":
+            if completed(attempt):
                 group["completed"] += 1
             usage = attempt.get("usage")
             if not isinstance(usage, dict):

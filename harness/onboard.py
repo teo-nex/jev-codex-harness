@@ -52,8 +52,8 @@ def _provider_sequence(read, models=None) -> dict:
             accounts = _answer(read, prefix + " connection IDs in order (comma-separated, optional)", "")
             if accounts:
                 provider["connection_ids"] = [item.strip() for item in accounts.split(",")]
-            models = [provider["model"]] if mode == "fixed" else provider["models"].values()
-            for model in dict.fromkeys(models):
+            destinations = [provider["model"]] if mode == "fixed" else provider["models"].values()
+            for model in dict.fromkeys(destinations):
                 if model in profiles:
                     continue
                 levels = _answer(read, model + " reasoning levels (unknown/unsupported/comma-separated levels)", "unknown")

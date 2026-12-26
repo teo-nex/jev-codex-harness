@@ -63,3 +63,9 @@ service never pulls or updates another repository by itself.
   completion guard preserves `tool_search_call` item events and completed
   snapshots so discovery-only turns reach the client without duplicate retries.
   Server-side search and discovery results alone do not count as client output.
+
+- Preserve Codex continuity headers across the trusted loopback Jev adapter.
+  Read its current descriptor for routing and limit state forwarding to
+  the intended transport. Standalone router update and rollback commands
+  reject embedded checkouts before changing Git state. Updating an installed
+  harness requires a reviewed profile migration.

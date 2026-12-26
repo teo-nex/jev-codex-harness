@@ -213,6 +213,8 @@ class Controller:
                           and self.clock() - s.idle_since >= self.idle_seconds), None)
         if candidate is None:
             return
+        original = self.threads[candidate]
+        idle_since = original.idle_since
         self.gated = True
         try:
             loaded = await self.rpc("thread/loaded/list")
@@ -241,7 +243,10 @@ class Controller:
             if self.queued or self.busy():
                 self.reset_idle()
                 return
-            state = self.threads[candidate]
+            state = self.threads.get(candidate)
+            if (state is not original or not state.eligible or not state.armed
+                    or state.idle_since != idle_since or state.status != "idle"):
+                return
             # Consume this idle period even if the provider rejects compaction.
             state.armed, state.idle_since = False, None
             self.compacting = candidate

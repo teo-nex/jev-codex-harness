@@ -12,6 +12,8 @@ import {
   checkForUpdate,
   currentCheckoutInstaller,
   installationNeedsRefresh,
+  updateCheckout,
+  rollbackCheckout,
   localModificationsMessage,
   parseArguments,
   resolveCommand,
@@ -25,27 +27,28 @@ test("checkout updates preserve the codex target on every platform", () => {
   assert.equal(windowsCodex.command, "powershell.exe");
   assert.deepEqual(windowsCodex.args.slice(-2), ["-Target", "codex"]);
 
-  const posixCodex = currentCheckoutInstaller("darwin", "codex");
-  assert.equal(
-    posixCodex.command,
-    EMBEDDED_MONOREPO_ROOT
-      ? path.join(EMBEDDED_MONOREPO_ROOT, "install.sh")
-      : path.join(repoRoot, "bin", "install"),
-  );
-  assert.deepEqual(posixCodex.args, []);
+  if (!EMBEDDED_MONOREPO_ROOT) {
+    const posixCodex = currentCheckoutInstaller("darwin", "codex");
+    assert.equal(posixCodex.command, path.join(repoRoot, "bin", "install"));
+    assert.deepEqual(posixCodex.args, []);
+  }
 });
 
-test("the embedded fork updates and installs through its owning monorepo", () => {
+test("the embedded fork belongs to the monorepo and cannot run a fresh install to update", () => {
   assert.equal(EMBEDDED_MONOREPO_ROOT, path.dirname(repoRoot));
   assert.equal(CHECKOUT_ROOT, EMBEDDED_MONOREPO_ROOT);
-  assert.equal(
-    currentCheckoutInstaller("darwin", "codex").command,
-    path.join(EMBEDDED_MONOREPO_ROOT, "install.sh"),
-  );
+  assert.throws(() => currentCheckoutInstaller("darwin", "codex"), /reviewed Jev harness migration/);
   assert.equal(
     currentCheckoutInstaller("darwin", "codex", { posixScript: "enable" }).command,
     path.join(repoRoot, "bin", "enable"),
   );
+});
+
+test("embedded installer refuses mutating operations before touching Git", () => {
+  if (!EMBEDDED_MONOREPO_ROOT) return;
+  for (const action of [updateCheckout, rollbackCheckout]) {
+    assert.throws(() => action({ force: true }), /reviewed Jev harness migration/);
+  }
 });
 
 test("a bare invocation updates and an explicit check stays read-only", () => {
@@ -289,11 +292,8 @@ test("Windows runs one installer whichever entry point is asked for", () => {
   );
 });
 
-test("the default entry point is still install", () => {
-  assert.equal(
-    currentCheckoutInstaller("darwin", "codex").command,
-    EMBEDDED_MONOREPO_ROOT
-      ? path.join(EMBEDDED_MONOREPO_ROOT, "install.sh")
-      : path.join(repoRoot, "bin", "install"),
-  );
+test("the Linux installer also refuses a fresh install over the managed profile", () => {
+  if (EMBEDDED_MONOREPO_ROOT) {
+    assert.throws(() => currentCheckoutInstaller("linux", "codex"), /reviewed Jev harness migration/);
+  }
 });

@@ -422,13 +422,20 @@ async function boundedResponseBody(response, maxBytes = MAX_RESPONSE_BYTES) {
 export async function requestGenericProvider(
   id,
   requestPath,
-  { fetchImpl = undiciFetch, lookup = lookupHost, timeoutMs = 10_000, ...init } = {},
+  { fetchImpl = undiciFetch, lookup = lookupHost, timeoutMs = 10_000, jevHeaders, ...init } = {},
 ) {
   const provider = getGenericProvider(id);
   if (!provider.enabled) throw unavailable(`Generic provider ${provider.id} is disabled.`);
   const endpoint = destinationUrl(provider, requestPath);
   await validateResolvedDestination(endpoint, provider, lookup);
   const requestHeaders = safeHeaderEntries(init.headers);
+  // Check the final, re-read descriptor rather than trusting a model alias.
+  if (jevHeaders && provider.id === "jev" && provider.adapter === "openai-responses"
+      && ["127.0.0.1", "[::1]"].includes(endpoint.hostname)) {
+    for (const name of ["session_id", "session-id", "thread-id", "x-codex-turn-state"]) {
+      if (typeof jevHeaders[name] === "string") requestHeaders[name] = jevHeaders[name];
+    }
+  }
   // Static provider headers are operator-owned routing metadata. A caller can
   // add ordinary content-negotiation headers, but cannot replace tenant or
   // gateway selection chosen in the protected provider descriptor.

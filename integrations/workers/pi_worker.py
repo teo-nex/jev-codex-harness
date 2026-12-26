@@ -21,7 +21,7 @@ def now():
 def write_json(path, value):
     path = Path(path)
     temp = path.with_name(path.name + ".tmp-" + str(os.getpid()))
-    with temp.open("x") as output:
+    with temp.open("x", encoding="utf-8") as output:
         os.chmod(temp, 0o600)
         json.dump(value, output, ensure_ascii=False, indent=2)
         output.write("\n")
@@ -88,7 +88,10 @@ def snapshot_baseline(task, task_dir):
     base = task_dir / "baseline-files"
     base.mkdir(mode=0o700, exist_ok=True)
     manifest = {}
-    for item in fingerprint(task)["files"]:
+    original = fingerprint(task)["files"]
+    write_json(task_dir / "patch-base.json", {"root": str(Path(task["cwd"]).resolve()),
+               "existing": [item["path"] for item in original if not item.get("missing")]})
+    for item in original:
         path = Path(item["path"])
         if not path.is_file() or path.is_symlink() or path.stat().st_size > 1_000_000:
             continue
@@ -109,37 +112,83 @@ def make_patch(task_dir, changed_files):
     manifest_path = task_dir / "baseline-manifest.json"
     if not manifest_path.exists():
         return None
-    manifest = json.loads(manifest_path.read_text())
-    parts = []
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    base_path = task_dir / "patch-base.json"
+    if not base_path.is_file():
+        return None
+    base = json.loads(base_path.read_text(encoding="utf-8"))
+    existing = set(base["existing"])
+    root = Path(base["root"])
+    parts, skipped = [], []
     for name in changed_files:
         path = Path(name)
+        relative = path.relative_to(root).as_posix()
         try:
-            old = (task_dir / "baseline-files" / manifest[name]).read_text(encoding="utf-8").splitlines(keepends=True) if name in manifest else []
-            new = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.is_file() and path.stat().st_size <= 1_000_000 else []
+            if (path.is_symlink() or (name in existing and name not in manifest)
+                    or (path.exists() and (not path.is_file() or path.stat().st_size > 1_000_000))
+                    or any(c in relative for c in "\r\n\t")):
+                skipped.append(relative)
+                continue
+            old = (task_dir / "baseline-files" / manifest[name]).read_bytes() if name in manifest else b""
+            present = path.is_file()
+            new = path.read_bytes() if present else b""
+            if b"\0" in old or b"\0" in new or (old == new and present != (name in manifest)):
+                skipped.append(relative)
+                continue
+            lines = difflib.unified_diff(
+                old.decode("utf-8").splitlines(keepends=True),
+                new.decode("utf-8").splitlines(keepends=True),
+                fromfile="a/" + relative if name in manifest else "/dev/null",
+                tofile="b/" + relative if present else "/dev/null")
+            for line in lines:
+                parts.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
         except (UnicodeError, OSError):
-            continue
-        parts.extend(difflib.unified_diff(old, new, fromfile="a/" + name, tofile="b/" + name))
+            skipped.append(relative)
     patch = task_dir / "changes.patch"
-    patch.write_text("".join(parts), encoding="utf-8")
+    patch.write_bytes("".join(parts).encode("utf-8"))
     patch.chmod(0o600)
-    return {"patch_file": str(patch), "patch_sha256": hashlib.sha256(patch.read_bytes()).hexdigest()}
+    return {"patch_file": str(patch), "patch_sha256": hashlib.sha256(patch.read_bytes()).hexdigest(),
+            "complete": not skipped, "skipped": skipped}
 
 
 def run_checks(task, task_dir):
     checks = []
+    deadline = task.get("_deadline")
+    cancel = task_dir / "cancel.request"
     for index, argv in enumerate(task["acceptance_commands"]):
+        if cancel.exists():
+            break
         started = time.monotonic()
-        try:
-            result = subprocess.run(argv, cwd=task["cwd"], capture_output=True, timeout=task["budget"].get("check_timeout_seconds", 120))
-            log_path = task_dir / ("check-" + str(index) + ".log")
-            with log_path.open("wb") as output:
-                os.chmod(log_path, 0o600)
-                output.write(b"STDOUT\n" + result.stdout + b"\nSTDERR\n" + result.stderr)
-            item = {"argv": argv, "exit_code": result.returncode, "duration_seconds": round(time.monotonic()-started, 3),
-                    "log_file": str(log_path), "log_sha256": hashlib.sha256(log_path.read_bytes()).hexdigest()}
-        except subprocess.TimeoutExpired:
-            item = {"argv": argv, "exit_code": None, "timed_out": True}
-        checks.append(item)
+        limit = started + task["budget"].get("check_timeout_seconds", 120)
+        if deadline is not None:
+            limit = min(limit, deadline)
+        if time.monotonic() >= limit:
+            checks.append({"argv": argv, "exit_code": None, "timed_out": True})
+            break
+        with subprocess.Popen(argv, cwd=task["cwd"], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            interrupted = None
+            while True:
+                left = limit - time.monotonic()
+                if cancel.exists() or left <= 0:
+                    interrupted = "cancelled" if cancel.exists() else "timed_out"
+                    child.kill()
+                    child.wait()
+                    break
+                try:
+                    stdout, stderr = child.communicate(timeout=min(0.25, left))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            if interrupted:
+                checks.append({"argv": argv, "exit_code": None, interrupted: True})
+                break
+        log_path = task_dir / ("check-" + str(index) + ".log")
+        with log_path.open("wb") as output:
+            os.chmod(log_path, 0o600)
+            output.write(b"STDOUT\n" + stdout + b"\nSTDERR\n" + stderr)
+        checks.append({"argv": argv, "exit_code": child.returncode,
+                       "duration_seconds": round(time.monotonic()-started, 3),
+                       "log_file": str(log_path), "log_sha256": hashlib.sha256(log_path.read_bytes()).hexdigest()})
     return checks
 
 
@@ -267,7 +316,7 @@ def main(task_dir):
     (task_dir / "result.md").chmod(0o600)
     checks = run_checks(task, task_dir) if may_run_checks(settled, accepted, errors, child.returncode, terminated_by_runner) else []
     fp = fingerprint(task)
-    baseline = json.loads((task_dir / "baseline.json").read_text()) if (task_dir / "baseline.json").exists() else {"files": []}
+    baseline = json.loads((task_dir / "baseline.json").read_text(encoding="utf-8")) if (task_dir / "baseline.json").exists() else {"files": []}
     before = {item["path"]: item for item in baseline["files"]}
     after = {item["path"]: item for item in fp["files"]}
     changed_files = sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))

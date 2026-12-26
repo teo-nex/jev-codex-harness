@@ -42,18 +42,24 @@ class InstallCoreTests(unittest.TestCase):
         self.omni = self.root / "omni.json"
         self.key = self.root / "typesafe.key"
         self.ladder.write_text(json.dumps(LADDER))
-        self.omni.write_text("{}")
+        self.omni.write_text('{"omniroute":{"key":"fixture"}}')
         self.key.write_text("synthetic")
         for path in (self.ladder, self.omni, self.key):
             path.chmod(0o600)
 
-    def _doctor(self):
+    def _doctor(self, port=4321):
         with mock.patch.object(core, "_port_free", return_value=True), \
              mock.patch.object(core, "_router_service_definition", return_value=None), \
              mock.patch.object(core.shutil, "which", return_value="/fake/node"), \
              mock.patch.object(core.subprocess, "run", return_value=mock.Mock(stdout="v22.22.3")), \
              mock.patch("harness.platforms.macos.service_status", return_value={"installed": False, "active": False}):
-            return core.doctor(REPO, self.home, self.ladder, self.omni, self.key, 4321, "macos")
+            return core.doctor(REPO, self.home, self.ladder, self.omni, self.key, port, "macos")
+
+    def test_reserved_router_port_and_unusable_gateway_file(self):
+        self.assertFalse(self._doctor(4202)["ready"])
+        for value in ("{}", "null", '{"omniroute": true}', '{"omniroute":{"key":"  "}}'):
+            self.omni.write_text(value)
+            self.assertFalse(self._doctor()["ready"])
 
     def test_doctor_accepts_clean_profile(self):
         self.assertTrue(self._doctor()["ready"])

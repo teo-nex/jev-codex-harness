@@ -20,6 +20,15 @@ CONFIG = {"providers": [
 
 
 class OrderedLadderTests(unittest.TestCase):
+    def test_late_success_cannot_clear_a_different_threads_cooldown(self):
+        ladder = Ladder(CONFIG, self.path)
+        with mock.patch("provider_ladder.time.time", return_value=1000):
+            first = ladder.route("first", jev.SOL, "high")
+            second = ladder.route("second", jev.SOL, "high")
+            self.assertTrue(ladder.advance("second", second, "quota", cooldown_seconds=300))
+            self.assertTrue(ladder.note_success("first", first))
+            self.assertEqual(ladder.route("third", jev.SOL, "high")["account"], "a2")
+
     def test_terra61_preserves_exact_native_and_gateway_identity(self):
         ladder = Ladder({"providers": [{"id": "native", "transport": "native"}]}, self.path)
         for effort in jev.EFFORTS:
